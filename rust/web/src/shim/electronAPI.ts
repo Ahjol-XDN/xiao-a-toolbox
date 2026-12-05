@@ -50,10 +50,9 @@ function call(command: string, args?: Record<string, unknown>) {
   return invoke(command, args);
 }
 
-export function installElectronApiShim(): void {
-  const api = {
+const api = {
     openFile: (filters?: { name: string; extensions: string[] }[]) =>
-      call("dialog_open_file", { options: { filters } }),
+      call("dialog_open_file", { filters }),
     openDirectory: () => call("dialog_open_directory"),
     saveFile: (options?: { filters?: { name: string; extensions: string[] }[]; defaultPath?: string }) =>
       call("dialog_save_file", { options }),
@@ -91,6 +90,7 @@ export function installElectronApiShim(): void {
     cancelConvert: () => call("convert_cancel"),
   };
 
+export function installElectronApiShim(): void {
   (window as unknown as { electronAPI: typeof api }).electronAPI = api;
 }
 
