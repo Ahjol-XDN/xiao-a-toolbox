@@ -21,7 +21,12 @@ pub fn merge(input_paths: &[String], output: &str) -> Result<(), String> {
             }
             match doc.get_object(obj_num) {
                 Ok(Object::Dictionary(dict)) => {
-                    if dict.get(b"Type").and_then(|t| t.as_name()).map(|n| n == b"Pages".as_slice()) == Some(true) {
+                    if dict
+                        .get(b"Type")
+                        .and_then(|t| t.as_name())
+                        .map(|n| n == b"Pages".as_slice())
+                        == Some(true)
+                    {
                         // Pages 节点：展开子节点与页
                         if let Some(kids) = dict.get(b"Kids").and_then(|k| k.as_array()) {
                             for kid in kids {
@@ -30,7 +35,12 @@ pub fn merge(input_paths: &[String], output: &str) -> Result<(), String> {
                                 }
                             }
                         }
-                    } else if dict.get(b"Type").and_then(|t| t.as_name()).map(|n| n == b"Page".as_slice()) == Some(true) {
+                    } else if dict
+                        .get(b"Type")
+                        .and_then(|t| t.as_name())
+                        .map(|n| n == b"Page".as_slice())
+                        == Some(true)
+                    {
                         let cloned = Object::Dictionary(dict.clone());
                         merged.add_page(cloned);
                     }
@@ -74,11 +84,7 @@ pub fn split(input: &str, output_dir: &str, ranges: &[(u32, u32)]) -> Result<Vec
             }
         }
 
-        let out_path = format!(
-            "{}\\split_{}.pdf",
-            output_dir.trim_end_matches('\\'),
-            i + 1
-        );
+        let out_path = format!("{}\\split_{}.pdf", output_dir.trim_end_matches('\\'), i + 1);
         new_doc
             .save(&out_path)
             .map_err(|e| format!("保存 split_{} 失败：{}", i + 1, e))?;

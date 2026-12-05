@@ -48,7 +48,12 @@ async fn kill_pid(pid: u32) {
     #[cfg(windows)]
     {
         let _ = Command::new("taskkill")
-            .args(["/PID".to_string(), pid.to_string(), "/F".to_string(), "/T".to_string()])
+            .args([
+                "/PID".to_string(),
+                pid.to_string(),
+                "/F".to_string(),
+                "/T".to_string(),
+            ])
             .output()
             .await;
     }
@@ -444,7 +449,10 @@ pub fn run_ffprobe(path: &str) -> Result<Value, String> {
 
 fn str_value(p: &Params, key: &str) -> Option<String> {
     match key {
-        "codec" => p.codec.as_ref().and_then(|v| v.as_str().map(|s| s.to_string())),
+        "codec" => p
+            .codec
+            .as_ref()
+            .and_then(|v| v.as_str().map(|s| s.to_string())),
         "resolution" => p
             .resolution
             .as_ref()
@@ -551,8 +559,16 @@ mod tests {
         assert_eq!(
             args,
             vec![
-                "-y", "-i", "in.mp4", "-c:v", "libx264", "-b:v", "2000",
-                "-vf", "scale=1280:-1", "out.mkv"
+                "-y",
+                "-i",
+                "in.mp4",
+                "-c:v",
+                "libx264",
+                "-b:v",
+                "2000",
+                "-vf",
+                "scale=1280:-1",
+                "out.mkv"
             ]
         );
     }
@@ -560,6 +576,9 @@ mod tests {
     #[test]
     fn gif_filter_chain_matches_electron_version() {
         let args = build_gif_args("in.mp4", "out.gif", 10.0, "480:-1");
-        assert!(args.contains(&"fps=10,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse".to_string()));
+        assert!(args.contains(
+            &"fps=10,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
+                .to_string()
+        ));
     }
 }

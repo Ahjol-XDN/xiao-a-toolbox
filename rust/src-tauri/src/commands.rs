@@ -10,8 +10,8 @@ use tauri_plugin_dialog::DialogExt;
 use crate::engines;
 use crate::ffmpeg::{self, RunningProcesses};
 use crate::models::{ConvertOptions, EngineStatus, Params, ProgressInfo};
-use crate::store;
 use crate::pdf;
+use crate::store;
 
 // ── 对话框（tauri-plugin-dialog）─────────────────────────
 
@@ -28,7 +28,10 @@ pub async fn dialog_open_file(
         }
     }
     match builder.pick_files() {
-        Some(paths) => Ok(paths.iter().filter_map(|p| p.as_path().map(|x| x.display().to_string())).collect()),
+        Some(paths) => Ok(paths
+            .iter()
+            .filter_map(|p| p.as_path().map(|x| x.display().to_string()))
+            .collect()),
         None => Ok(vec![]),
     }
 }
@@ -140,11 +143,7 @@ async fn run_conversion(
     ffmpeg::ensure_output_writable(&output)?;
 
     let args = build(&opts.input_path, &output, opts.params.as_deref());
-    let label = format!(
-        "{}.{}",
-        file_stem(&opts.input_path),
-        opts.format
-    );
+    let label = format!("{}.{}", file_stem(&opts.input_path), opts.format);
     ffmpeg::run_ffmpeg(app, &args, running, &label).await?;
     Ok(output)
 }
@@ -247,8 +246,7 @@ pub async fn ffmpeg_trim_video(
     ffmpeg::ensure_output_writable(&output)?;
     let start = opts.params.as_ref().and_then(|p| p.get_num("start"));
     let end = opts.params.as_ref().and_then(|p| p.get_num("end"));
-    let args =
-        ffmpeg::build_trim_video_args(&opts.input_path, &output, start, end);
+    let args = ffmpeg::build_trim_video_args(&opts.input_path, &output, start, end);
     let label = format!("{} → 裁剪", file_stem(&opts.input_path));
     ffmpeg::run_ffmpeg(&app, &args, &running, &label).await?;
     Ok(output)
@@ -264,8 +262,7 @@ pub async fn ffmpeg_trim_audio(
     ffmpeg::ensure_output_writable(&output)?;
     let start = opts.params.as_ref().and_then(|p| p.get_num("start"));
     let end = opts.params.as_ref().and_then(|p| p.get_num("end"));
-    let args =
-        ffmpeg::build_trim_audio_args(&opts.input_path, &output, start, end);
+    let args = ffmpeg::build_trim_audio_args(&opts.input_path, &output, start, end);
     let label = format!("{} → 裁剪", file_stem(&opts.input_path));
     ffmpeg::run_ffmpeg(&app, &args, &running, &label).await?;
     Ok(output)
@@ -452,7 +449,10 @@ fn file_stem(path: &str) -> String {
 
 fn str_param(p: &Params, key: &str) -> Option<String> {
     match key {
-        "resolution" => p.resolution.as_ref().and_then(|v| v.as_str().map(|s| s.to_string())),
+        "resolution" => p
+            .resolution
+            .as_ref()
+            .and_then(|v| v.as_str().map(|s| s.to_string())),
         _ => None,
     }
 }

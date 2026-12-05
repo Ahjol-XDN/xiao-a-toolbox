@@ -96,7 +96,10 @@ pub fn status() -> EngineStatus {
 
     let mut map = HashMap::new();
     map.insert("ffmpeg".into(), paths.ffmpeg.to_string_lossy().into_owned());
-    map.insert("ffprobe".into(), paths.ffprobe.to_string_lossy().into_owned());
+    map.insert(
+        "ffprobe".into(),
+        paths.ffprobe.to_string_lossy().into_owned(),
+    );
     map.insert("pandoc".into(), paths.pandoc.to_string_lossy().into_owned());
 
     EngineStatus {

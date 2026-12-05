@@ -64,18 +64,12 @@ pub fn config_set(key: String, value: Value) -> Result<Value, String> {
 
 pub fn history_get() -> Result<Vec<Value>, String> {
     let path = app_data_dir().join("history.json");
-    Ok(read_json(&path)
-        .as_array()
-        .cloned()
-        .unwrap_or_default())
+    Ok(read_json(&path).as_array().cloned().unwrap_or_default())
 }
 
 pub fn history_add(entry: Value) -> Result<Vec<Value>, String> {
     let path = app_data_dir().join("history.json");
-    let mut entries: Vec<Value> = read_json(&path)
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+    let mut entries: Vec<Value> = read_json(&path).as_array().cloned().unwrap_or_default();
 
     let mut entry = entry;
     if let Some(obj) = entry.as_object_mut() {
