@@ -24,10 +24,10 @@ pub async fn dialog_open_file(
     if let Some(filters) = filters {
         for f in filters {
             let exts: Vec<&str> = f.extensions.iter().map(|s| s.as_str()).collect();
-            builder = builder.add_filter(f.name.as_str(), exts.iter().map(|s| s.as_str()));
+            builder = builder.add_filter(f.name.as_str(), &exts);
         }
     }
-    match builder.pick_files() {
+    match builder.blocking_pick_files() {
         Some(paths) => Ok(paths
             .iter()
             .filter_map(|p| p.as_path().map(|x| x.display().to_string()))
@@ -45,7 +45,7 @@ struct FileFilter {
 
 #[tauri::command]
 pub async fn dialog_open_directory(app: AppHandle) -> Result<Option<String>, String> {
-    match app.dialog().file().pick_folder() {
+    match app.dialog().file().blocking_pick_folder() {
         Some(p) => Ok(p.as_path().map(|x| x.display().to_string())),
         None => Ok(None),
     }
@@ -70,10 +70,10 @@ pub async fn dialog_save_file(
         }
         for f in opts.filters.unwrap_or_default() {
             let exts: Vec<&str> = f.extensions.iter().map(|s| s.as_str()).collect();
-            builder = builder.add_filter(f.name.as_str(), exts.iter().map(|s| s.as_str()));
+            builder = builder.add_filter(f.name.as_str(), &exts);
         }
     }
-    match builder.save_file() {
+    match builder.blocking_save_file() {
         Some(p) => Ok(p.as_path().map(|x| x.display().to_string())),
         None => Ok(None),
     }
@@ -111,8 +111,8 @@ pub async fn app_notify(app: AppHandle, title: String, body: String) -> Result<(
     use tauri_plugin_notification::NotificationExt;
     app.notification()
         .builder()
-        .title(&title)
-        .body(&body)
+        .title(title)
+        .body(body)
         .show()
         .map_err(|e| e.to_string())?;
     Ok(())
