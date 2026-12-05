@@ -1,4 +1,4 @@
-﻿
+
 # Binaries
 *.exe
 *.dll
@@ -30,10 +30,6 @@ Thumbs.db
 .DS_Store
 desktop.ini
 
-# Electron legacy (keep for reference)
-xiao-a-toolbox/node_modules/
-xiao-a-toolbox/dist/
-xiao-a-toolbox/dist-electron/
 
 # Temp output files
 err.txt

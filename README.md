@@ -1,4 +1,4 @@
-﻿# 小A万能转换工具箱 🔄
+# 小A万能转换工具箱 🔄
 
 > 完全本地运行的桌面文件格式转换工具 — 拖拽即用，隐私无忧。
 > 本项目基于 FFmpeg 和 Pandoc，使用 .NET 8 WPF 原生构建，轻量高效。
@@ -123,3 +123,21 @@ dotnet run
 <p align="center">
   <sub>Made with ❤️ by XiaoA</sub>
 </p>
+
+---
+
+## 🧭 Rust 重写版（rust/）
+
+仓库内 `rust/` 是基于 **Tauri 2 + Rust** 的重写实现，前端复用同一套 React 组件：
+
+- 壳体积从 Electron 的 ~150MB 降至 ~5MB（+引擎）
+- 批量转换从串行改为信号量并发
+- 任意转换任务可取消（Electron 版仅 ffmpeg 单进程可取消）
+- PDF 合并/拆分为纯 Rust 实现（lopdf）
+
+```powershell
+cd rust/web && npm install
+cd ../src-tauri && cargo run
+```
+
+引擎准备：`./rust/download-engines.ps1`（或安装到系统 PATH）。详见 [`rust/README.md`](rust/README.md)。

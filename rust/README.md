@@ -53,9 +53,7 @@ FFmpeg / Pandoc 引擎**不入库**（体积原因）。首次使用前：
 #   engines/pandoc/pandoc.exe
 # 或直接装到系统 PATH（程序会自动探测）
 
-# 便携版打包前，运行（原项目脚本）：
-cd ..\xiao-a-toolbox
-node scripts/download-engines.js   # 下载 engines 到 rust/ 也可手动复制
+.\download-engines.ps1   # 一键下载到 src-tauri/resources/engines
 ```
 
 ## 打包
