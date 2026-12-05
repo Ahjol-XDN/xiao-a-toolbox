@@ -156,6 +156,8 @@ pub async fn run_ffmpeg(
     running: &RunningProcesses,
     label: &str,
 ) -> Result<(), String> {
+    crate::engines::ensure_engines()?;
+
     let exe = crate::engines::resolve().ffmpeg.clone();
 
     let mut child = Command::new(&exe)
@@ -484,4 +486,80 @@ pub fn ensure_output_writable(output: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// ── 单元测试：进度解析（复刻 parseFfmpegProgress 的行为验证）────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_progress_line() {
+        let line = "frame=  120 fps= 30 q=28.0 size=     256KiB time=00:00:04.00 bitrate= 524.3kbits/s speed=1.5x";
+        let info = parse_ffmpeg_progress(line).unwrap();
+        assert_eq!(info.percent, 0); // 无 Duration 信息时 percent 为 0
+        assert_eq!(info.time, "time=00:00:04.00");
+        assert_eq!(info.speed, "1.5x");
+    }
+
+    #[test]
+    fn computes_percent_from_duration() {
+        let line = "size=    1024KiB time=00:00:30.00 bitrate=  100.0kbits/s speed=2.0x";
+        // 拼一个带 Duration 的完整行
+        let full = format!(
+            "  Duration: 00:01:00.00, start: 0.000000, bitrate: 100 kb/s\n{}",
+            line
+        );
+        let info = parse_ffmpeg_progress(&full).unwrap();
+        assert_eq!(info.percent, 50);
+        assert_eq!(info.speed, "2.0x");
+    }
+
+    #[test]
+    fn caps_percent_at_100() {
+        let full = format!(
+            "  Duration: 00:00:10.00, start: 0.000000\nsize=    512KiB time=00:00:59.50 bitrate=  100.0kbits/s speed=3.1x"
+        );
+        let info = parse_ffmpeg_progress(&full).unwrap();
+        assert_eq!(info.percent, 100);
+    }
+
+    #[test]
+    fn ignores_non_progress_lines() {
+        assert!(parse_ffmpeg_progress("Press [q] to quit").is_none());
+        assert!(parse_ffmpeg_progress("").is_none());
+    }
+
+    #[test]
+    fn builds_video_args_with_params() {
+        let params = Params {
+            codec: Some(serde_json::Value::String("libx264".into())),
+            bitrate: Some(serde_json::Value::Number(2000.into())),
+            resolution: Some(serde_json::Value::String("1280:-1".into())),
+            crf: None,
+            fps: None,
+            sample_rate: None,
+            channels: None,
+            quality: None,
+            start: None,
+            end: None,
+            time: None,
+            toc: None,
+        };
+        let args = build_video_args("in.mp4", "out.mkv", Some(&params));
+        assert_eq!(
+            args,
+            vec![
+                "-y", "-i", "in.mp4", "-c:v", "libx264", "-b:v", "2000",
+                "-vf", "scale=1280:-1", "out.mkv"
+            ]
+        );
+    }
+
+    #[test]
+    fn gif_filter_chain_matches_electron_version() {
+        let args = build_gif_args("in.mp4", "out.gif", 10.0, "480:-1");
+        assert!(args.contains(&"fps=10,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse".to_string()));
+    }
 }

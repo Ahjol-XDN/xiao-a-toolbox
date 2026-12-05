@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// 与 preload.ts 的 ConvertOptions 一致
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ConvertOptions {
     pub input_path: String,
     pub output_path: String,
@@ -14,6 +15,7 @@ pub struct ConvertOptions {
 
 /// 与 preload.ts 的 params 一致：Record<string, string | number>
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Params {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bitrate: Option<serde_json::Value>,
@@ -42,30 +44,33 @@ pub struct Params {
 }
 
 impl Params {
-    /// 按需取值，容忍 string / number 两种前端传法
-    pub fn get_str(&self, key: &str) -> Option<String> {
-        match key {
-            "bitrate" => self.bitrate.as_ref().and_then(|v| v.as_str().map(|s| s.to_string())),
-            "resolution" => self.resolution.as_ref().and_then(|v| v.as_str().map(|s| s.to_string())),
-            "codec" => self.codec.as_ref().and_then(|v| v.as_str().map(|s| s.to_string())),
-            _ => None,
-        }
+    /// 数值型参数提取（bitrate/crf/fps/sample_rate/channels/quality/start/end/time）
+    pub fn get_num(&self, key: &str) -> Option<f64> {
+        let val = match key {
+            "bitrate" => self.bitrate.as_ref(),
+            "crf" => self.crf.as_ref(),
+            "fps" => self.fps.as_ref(),
+            "sample_rate" => self.sample_rate.as_ref(),
+            "channels" => self.channels.as_ref(),
+            "quality" => self.quality.as_ref(),
+            "start" => self.start.as_ref(),
+            "end" => self.end.as_ref(),
+            "time" => self.time.as_ref(),
+            _ => return None,
+        };
+        val.and_then(|v| v.as_f64())
     }
 
-    pub fn get_num(&self, key: &str) -> Option<f64> {
-        match key {
-            "bitrate" | "crf" | "fps" => {
-                self.bitrate
-                    .as_ref()
-                    .or(self.crf.as_ref())
-                    .or(self.fps.as_ref())
-                    .and_then(|v| v.as_f64())
-            }
-            _ => None,
-        }
+    /// 字符串型参数提取（codec / resolution）
+    pub fn get_str(&self, key: &str) -> Option<String> {
+        let val = match key {
+            "codec" => self.codec.as_ref(),
+            "resolution" => self.resolution.as_ref(),
+            _ => return None,
+        };
+        val.and_then(|v| v.as_str().map(|s| s.to_string()))
     }
 }
-
 /// 与 preload.ts 的 ProgressInfo 一致；task_id 用于并发批量时区分任务
 #[derive(Debug, Clone, Serialize)]
 pub struct ProgressInfo {

@@ -1,12 +1,12 @@
-//! 引擎解析：复刻 electron/engines.ts 的行为。
+//! Engine resolution: mirrors electron/engines.ts behavior.
 //!
-//! 查找顺序：
-//!   1. 开发模式：相对 src-tauri 的 resources/engines
-//!   2. 发布模式：可执行文件旁的 engines（Tauri resource 目录）
-//!   3. PATH 中的 ffmpeg / pandoc
+//! Lookup order:
+//!   1. Bundled engines next to the executable (Tauri resource dir / portable layout)
+//!   2. resources/engines relative to src-tauri (dev mode)
+//!   3. ffmpeg / pandoc on PATH
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use crate::models::EngineStatus;
@@ -19,59 +19,43 @@ pub struct EnginePaths {
 
 static ENGINES: OnceLock<EnginePaths> = OnceLock::new();
 
-/// 查找引擎根目录（同时包含 ffmpeg 与 pandoc 的优先）
+/// Find the engine root directory (must contain ffmpeg/bin/ and/or pandoc/)
 fn find_engine_root() -> Option<PathBuf> {
-    let candidates: Vec<PathBuf> = {
-        let mut v = vec![];
-        // 1. 开发模式（cargo run 的 cwd 是 src-tauri）
-        v.push(PathBuf::from("resources/engines"));
-        // 2. 发布模式：exe 旁的 engines（Tauri 把 resources 平铺到 resource_dir）
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(parent) = exe.parent() {
-                v.push(parent.join("resources").join("engines"));
-                v.push(parent.join("engines"));
-            }
-        }
-        // 3. 可执行文件所在目录本身（便携版布局）
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(parent) = exe.parent() {
-                v.push(parent.join("engines"));
-            }
-        }
-        v
-    };
+    let mut candidates: Vec<PathBuf> = vec![];
 
-    for c in candidates {
-        if c.is_dir() {
-            return Some(c);
-        }
-        // 开发模式下 src-tauri 的相对路径 cwd 可能不同，尝试从 manifest 目录解析
-        if let Ok(manifest) = std::env::current_dir() {
-            let alt = manifest.join(&c);
-            if alt.is_dir() {
-                return Some(alt);
-            }
+    // 1. Dev mode: resources/engines relative to src-tauri (cargo run cwd)
+    candidates.push(PathBuf::from("resources/engines"));
+    if let Ok(manifest) = std::env::current_dir() {
+        candidates.push(manifest.join("resources/engines"));
+    }
+
+    // 2. Release mode: next to the executable (Tauri resource dir / portable layout)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.join("resources").join("engines"));
+            candidates.push(parent.join("engines"));
         }
     }
-    None
+
+    candidates.into_iter().find(|c| c.is_dir())
 }
 
-/// 解析全部引擎路径；未找到的引擎回退到 PATH 名称（ffmpeg / pandoc）
+/// Resolve all engine paths; missing engines fall back to PATH names
 pub fn resolve() -> &'static EnginePaths {
     ENGINES.get_or_init(|| {
         let root = find_engine_root();
 
-        let (ffmpeg, ffprobe, from_bundled) = match root.as_ref() {
+        let (ffmpeg, ffprobe) = match root.as_ref() {
             Some(root) => {
                 let ff = root.join("ffmpeg").join("bin").join("ffmpeg.exe");
                 let fp = root.join("ffmpeg").join("bin").join("ffprobe.exe");
                 if ff.exists() && fp.exists() {
-                    (ff, fp, true)
+                    (ff, fp)
                 } else {
-                    (PathBuf::from("ffmpeg"), PathBuf::from("ffprobe"), false)
+                    (PathBuf::from("ffmpeg"), PathBuf::from("ffprobe"))
                 }
             }
-            None => (PathBuf::from("ffmpeg"), PathBuf::from("ffprobe"), false),
+            None => (PathBuf::from("ffmpeg"), PathBuf::from("ffprobe")),
         };
 
         let pandoc = match root.as_ref() {
@@ -86,9 +70,6 @@ pub fn resolve() -> &'static EnginePaths {
             None => PathBuf::from("pandoc"),
         };
 
-        // pandoc 可能单独存在（root 为 None 时）
-        let _ = from_bundled;
-
         EnginePaths {
             ffmpeg,
             ffprobe,
@@ -97,12 +78,11 @@ pub fn resolve() -> &'static EnginePaths {
     })
 }
 
-/// 与 electron detectEngines() 对应的状态查询
+/// Status query corresponding to electron detectEngines()
 pub fn status() -> EngineStatus {
     let paths = resolve();
     let bundled = find_engine_root().is_some();
 
-    // PATH 兜底可用性检测：尝试 --version（仅在非 bundled 时确认）
     let ffmpeg_ok = if bundled {
         paths.ffmpeg.exists()
     } else {
@@ -122,29 +102,24 @@ pub fn status() -> EngineStatus {
     EngineStatus {
         ffmpeg: ffmpeg_ok,
         pandoc: pandoc_ok,
-        libreoffice: false, // 与 electron 版一致：LibreOffice 需手动放置
+        libreoffice: false, // matches electron version: LibreOffice must be placed manually
         paths: map,
     }
 }
 
-/// 供测试/诊断使用
-pub fn engine_root() -> Option<PathBuf> {
-    find_engine_root()
-}
-
-/// 校验路径是否存在（供命令层做友好报错）
+/// Friendly pre-flight check with a Chinese error message
 pub fn ensure_engines() -> Result<(), String> {
     let paths = resolve();
     if !paths.ffmpeg.exists() {
         return Err(format!(
-            "未找到 FFmpeg（期望路径 {}）。请将 ffmpeg.exe 放入 engines/ffmpeg/bin/，或安装到 PATH。",
+            "FFmpeg not found (expected: {}). Put ffmpeg.exe into engines/ffmpeg/bin/, or install it on PATH.",
             paths.ffmpeg.display()
         ));
     }
     Ok(())
 }
 
-#[allow(dead_code)]
-pub fn _ensure_path(p: &Path) -> bool {
-    p.exists()
+/// Diagnostic helper (used by tests)
+pub fn engine_root() -> Option<PathBuf> {
+    find_engine_root()
 }

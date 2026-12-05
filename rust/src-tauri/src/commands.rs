@@ -24,7 +24,7 @@ pub async fn dialog_open_file(
     if let Some(filters) = filters {
         for f in filters {
             let exts: Vec<&str> = f.extensions.iter().map(|s| s.as_str()).collect();
-            builder = builder.add_filter(&f.name, &exts);
+            builder = builder.add_filter(f.name.as_str(), exts.iter().map(|s| s.as_str()));
         }
     }
     match builder.pick_files() {
@@ -34,6 +34,7 @@ pub async fn dialog_open_file(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct FileFilter {
     name: String,
     extensions: Vec<String>,
@@ -48,6 +49,7 @@ pub async fn dialog_open_directory(app: AppHandle) -> Result<Option<String>, Str
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SaveOptions {
     filters: Option<Vec<FileFilter>>,
     default_path: Option<String>,
@@ -61,11 +63,11 @@ pub async fn dialog_save_file(
     let mut builder = app.dialog().file();
     if let Some(opts) = options {
         if let Some(default) = opts.default_path {
-            builder = builder.set_file_name(&default);
+            builder = builder.set_file_name(default.as_str());
         }
         for f in opts.filters.unwrap_or_default() {
             let exts: Vec<&str> = f.extensions.iter().map(|s| s.as_str()).collect();
-            builder = builder.add_filter(&f.name, &exts);
+            builder = builder.add_filter(f.name.as_str(), exts.iter().map(|s| s.as_str()));
         }
     }
     match builder.save_file() {
@@ -270,6 +272,7 @@ pub async fn ffmpeg_trim_audio(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AudioMergeOptions {
     input_paths: Vec<String>,
     output_path: String,
@@ -366,6 +369,7 @@ pub async fn pandoc_convert_document(
 // ── PDF ──────────────────────────────────────────────────
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PdfMergeOptions {
     input_paths: Vec<String>,
     output_path: String,
@@ -378,12 +382,14 @@ pub async fn pdf_merge(opts: PdfMergeOptions) -> Result<String, String> {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SplitRange {
     start: u32,
     end: u32,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PdfSplitOptions {
     input_path: String,
     output_dir: String,
@@ -415,19 +421,15 @@ pub async fn batch_convert(
         handles.push(tokio::spawn(async move {
             let _permit = sem.acquire_owned().await;
             let label = format!("[{}/{}] {}", i + 1, total, file_stem(&task.input_path));
-            let result = run_conversion(&app, &task, &running, ffmpeg::build_video_args).await;
-            match result {
-                Ok(out) => Ok(out),
-                Err(e) => Err(format!("FAILED: {}", task.input_path)),
-            }
+            run_conversion(&app, &task, &running, ffmpeg::build_video_args).await
         }));
     }
 
     let mut results = Vec::new();
     for h in handles {
         match h.await {
-            Ok(Ok(Ok(out))) => results.push(out),
-            _ => results.push("FAILED: unknown".to_string()),
+            Ok(Ok(out)) => results.push(out),
+            _ => results.push("FAILED: conversion error".to_string()),
         }
     }
     Ok(results)
