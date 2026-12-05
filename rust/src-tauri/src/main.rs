@@ -1,0 +1,60 @@
+//! 小A万能转换工具箱 RS — Tauri 2 入口
+//!
+//! 前端（web/）通过 shim 调用本进程的 Tauri 命令，
+//! 命令命名与 electron 版 IPC 一一对应。
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod engines;
+mod ffmpeg;
+mod models;
+mod pdf;
+mod store;
+
+use commands::*;
+use ffmpeg::RunningProcesses;
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .manage(RunningProcesses::new())
+        .invoke_handler(tauri::generate_handler![
+            // 对话框
+            dialog_open_file,
+            dialog_open_directory,
+            dialog_save_file,
+            // 配置 / 历史 / 通知 / 引擎状态
+            config_get,
+            config_set,
+            history_get,
+            history_add,
+            history_clear,
+            app_notify,
+            app_get_engines,
+            // ffprobe
+            ffprobe_get_info,
+            // 音视频
+            ffmpeg_convert_video,
+            ffmpeg_convert_audio,
+            ffmpeg_convert_video_to_gif,
+            ffmpeg_extract_audio,
+            ffmpeg_extract_frame,
+            ffmpeg_compress_video,
+            ffmpeg_trim_video,
+            ffmpeg_trim_audio,
+            ffmpeg_audio_merge,
+            ffmpeg_convert_image,
+            // 文档
+            pandoc_convert_document,
+            // PDF
+            pdf_merge,
+            pdf_split,
+            // 批量 / 取消
+            batch_convert,
+            convert_cancel,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

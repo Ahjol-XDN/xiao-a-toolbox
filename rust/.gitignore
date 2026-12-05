@@ -1,0 +1,12 @@
+# Rust
+src-tauri/target/
+
+# Node
+node_modules/
+web/dist/
+
+# 引擎二进制（不入库，体积大；打包时下载）
+src-tauri/resources/engines/
+
+# 构建产物
+dist/

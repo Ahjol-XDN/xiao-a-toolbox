@@ -1,0 +1,56 @@
+name: Build Rust (Tauri 2)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rust/**"
+      - ".github/workflows/build-rs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: rust/web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm ci
+        working-directory: rust/web
+
+      - name: Build web frontend
+        run: npm run build:vite
+        working-directory: rust/web
+
+      - name: Build Rust app (release)
+        run: cargo build --release
+        working-directory: rust/src-tauri
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiao-a-toolbox-rs-windows
+          path: |
+            rust/src-tauri/target/release/xiao-a-toolbox-rs.exe
+            rust/src-tauri/target/release/*.dll
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        if: github.ref_type == 'tag'
+        with:
+          files: |
+            rust/src-tauri/target/release/xiao-a-toolbox-rs.exe
+          generate_release_notes: true

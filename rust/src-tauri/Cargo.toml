@@ -1,0 +1,24 @@
+[package]
+name = "xiao-a-toolbox-rs"
+version = "2.1.2"
+edition = "2021"
+description = "小A万能转换工具箱 RS — Tauri 2 + Rust 重写版"
+rust-version = "1.77"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs", "io-util", "sync", "time"] }
+lopdf = "0.31"
+
+[profile.release]
+panic = "abort"
+strip = true
+lto = true
+codegen-units = 1

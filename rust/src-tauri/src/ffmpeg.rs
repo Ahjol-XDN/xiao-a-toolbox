@@ -1,0 +1,487 @@
+//! FFmpeg / ffprobe 封装：进程运行、进度解析、参数构建。
+//!
+//! 行为与 electron/ipc/ffmpeg.ts + electron/utils.ts 严格对齐，
+//! 并在此基础上增加：任务级取消句柄、批量并发支持。
+
+use std::process::Stdio;
+
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
+use tokio::sync::Mutex;
+
+use crate::models::Params;
+
+/// 运行中的进程 PID 集合（用于 convert:cancel）
+#[derive(Clone, Default)]
+pub struct RunningProcesses {
+    pub pids: Mutex<Vec<u32>>,
+}
+
+impl RunningProcesses {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub async fn register(&self, pid: u32) {
+        self.pids.lock().await.push(pid);
+    }
+
+    pub async fn unregister(&self, pid: u32) {
+        let mut g = self.pids.lock().await;
+        if let Some(pos) = g.iter().position(|p| *p == pid) {
+            g.remove(pos);
+        }
+    }
+
+    /// 取消所有正在运行的进程（convert:cancel）
+    pub async fn cancel_all(&self) {
+        let pids: Vec<u32> = self.pids.lock().await.drain(..).collect();
+        for pid in pids {
+            kill_pid(pid).await;
+        }
+    }
+}
+
+/// Windows: taskkill /F /T /PID 强杀进程树
+async fn kill_pid(pid: u32) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID".to_string(), pid.to_string(), "/F".to_string(), "/T".to_string()])
+            .output()
+            .await;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+    }
+}
+
+/// 解析 ffmpeg stderr 的进度行（复刻 parseFfmpegProgress）
+pub fn parse_ffmpeg_progress(line: &str) -> Option<crate::models::ProgressInfo> {
+    let time_idx = line.find("time=")?;
+    let rest = &line[time_idx + 5..];
+    let time_str = regex_like_time(rest)?;
+    let time_seconds = parse_hhmmss(time_str)?;
+
+    let duration_seconds = extract_duration(line)?;
+    let percent = if duration_seconds > 0.0 {
+        ((time_seconds / duration_seconds) * 100.0).round() as u32
+    } else {
+        0
+    };
+    let percent = percent.min(100);
+    let speed = extract_speed(line);
+
+    Some(crate::models::ProgressInfo {
+        percent,
+        time: format!("time={}", time_str),
+        speed,
+        raw: line.to_string(),
+    })
+}
+
+/// 手写正则等价物：匹配 HH:MM:SS.cc（不引入 regex crate）
+fn regex_like_time(s: &str) -> Option<&str> {
+    let bytes = s.as_bytes();
+    if bytes.len() < 8 || bytes[2] != b':' || bytes[5] != b':' || bytes[7] != b'.' {
+        return None;
+    }
+    if !(bytes[0].is_ascii_digit()
+        && bytes[1].is_ascii_digit()
+        && bytes[3].is_ascii_digit()
+        && bytes[4].is_ascii_digit()
+        && bytes[6].is_ascii_digit())
+    {
+        return None;
+    }
+    let end = s
+        .char_indices()
+        .find(|(_, c)| c.is_whitespace())
+        .map(|(i, _)| i)
+        .unwrap_or(s.len());
+    Some(&s[..end])
+}
+
+/// 解析 "HH:MM:SS.cc" 为秒
+pub fn parse_hhmmss(s: &str) -> Option<f64> {
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h: f64 = parts[0].parse().ok()?;
+    let m: f64 = parts[1].parse().ok()?;
+    let sec: f64 = parts[2].parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + sec)
+}
+
+/// 提取 "Duration: HH:MM:SS.cc" 中的时长（秒）
+fn extract_duration(line: &str) -> Option<f64> {
+    let idx = line.find("Duration:")?;
+    let rest = line[idx + "Duration:".len()..].trim_start();
+    parse_hhmmss(regex_like_time(rest)?)
+}
+
+/// 提取 "speed= 1.5x" 中的倍率
+fn extract_speed(line: &str) -> String {
+    if let Some(idx) = line.find("speed=") {
+        let rest = line[idx + "speed=".len()..].trim_start();
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.' && c != 'x')
+            .unwrap_or(rest.len());
+        if end > 0 {
+            return format!("{}x", &rest[..end]);
+        }
+    }
+    String::new()
+}
+
+/// 探测 PATH 中的引擎是否可用（--version 快速验证）
+pub fn probe_available(program: &std::path::Path) -> bool {
+    std::thread::spawn(move || {
+        std::process::Command::new(program)
+            .arg("--version")
+            .output()
+            .is_ok()
+    })
+    .join()
+    .unwrap_or(false)
+}
+
+/// 运行 ffmpeg，实时把进度事件发射到前端（复刻 runFfmpeg + sendProgress）
+pub async fn run_ffmpeg(
+    app: &tauri::AppHandle,
+    args: &[String],
+    running: &RunningProcesses,
+    label: &str,
+) -> Result<(), String> {
+    let exe = crate::engines::resolve().ffmpeg.clone();
+
+    let mut child = Command::new(&exe)
+        .args(args)
+        .stderr(Stdio::piped())
+        .stdout(Stdio::null())
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("启动 FFmpeg 失败（{}）：{}", exe.display(), e))?;
+
+    let pid = child.id();
+    running.register(pid).await;
+
+    let stderr = match child.stderr.take() {
+        Some(s) => s,
+        None => {
+            running.unregister(pid).await;
+            return Err("FFmpeg stderr 管道不可用".into());
+        }
+    };
+
+    let mut reader = BufReader::new(stderr);
+    let mut line_buf = String::new();
+    loop {
+        line_buf.clear();
+        match reader.read_line(&mut line_buf).await {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => {
+                running.unregister(pid).await;
+                return Err(format!("读取 FFmpeg 输出失败：{}", e));
+            }
+        }
+        if let Some(mut info) = parse_ffmpeg_progress(&line_buf) {
+            info.raw = format!("[{}] {}", label, info.raw.trim());
+            use tauri::Emitter;
+            let _ = app.emit("progress", info);
+        }
+    }
+
+    match child.wait().await {
+        Ok(status) => {
+            running.unregister(pid).await;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("FFmpeg 退出码 {:?}", status.code()))
+            }
+        }
+        Err(e) => {
+            running.unregister(pid).await;
+            Err(format!("等待 FFmpeg 失败：{}", e))
+        }
+    }
+}
+
+// ── 参数构建（复刻 buildVideoArgs 等）──────────────────────
+
+/// 视频转换：codec / bitrate / resolution / crf / fps
+pub fn build_video_args(input: &str, output: &str, params: Option<&Params>) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
+    if let Some(p) = params {
+        if let Some(c) = str_value(p, "codec") {
+            args.push("-c:v".into());
+            args.push(c);
+        }
+        if let Some(b) = num_value(p, "bitrate") {
+            args.push("-b:v".into());
+            args.push(b.to_string());
+        }
+        if let Some(r) = str_value(p, "resolution") {
+            args.push("-vf".into());
+            args.push(format!("scale={}", r));
+        }
+        if let Some(crf) = num_value(p, "crf") {
+            args.push("-crf".into());
+            args.push(crf.to_string());
+        }
+        if let Some(fps) = num_value(p, "fps") {
+            args.push("-r".into());
+            args.push(fps.to_string());
+        }
+    }
+    args.push(output.into());
+    args
+}
+
+/// 音频转换：bitrate / sampleRate / channels
+pub fn build_audio_args(input: &str, output: &str, params: Option<&Params>) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
+    if let Some(p) = params {
+        if let Some(b) = num_value(p, "bitrate") {
+            args.push("-b:a".into());
+            args.push(b.to_string());
+        }
+        if let Some(sr) = num_value(p, "sample_rate") {
+            args.push("-ar".into());
+            args.push(sr.to_string());
+        }
+        if let Some(ch) = num_value(p, "channels") {
+            args.push("-ac".into());
+            args.push(ch.to_string());
+        }
+    }
+    args.push("-vn".into());
+    args.push(output.into());
+    args
+}
+
+/// 视频 → GIF（palette 两遍滤镜，与 electron 版一致）
+pub fn build_gif_args(input: &str, output: &str, fps: f64, resolution: &str) -> Vec<String> {
+    vec![
+        "-y".into(),
+        "-i".into(),
+        input.into(),
+        "-vf".into(),
+        format!(
+            "fps={},scale={}:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
+            fps, resolution
+        ),
+        output.into(),
+    ]
+}
+
+/// 提取音频（extractAudio）
+pub fn build_extract_audio_args(input: &str, output: &str, params: Option<&Params>) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into(), "-vn".into()];
+    if let Some(p) = params {
+        if let Some(b) = num_value(p, "bitrate") {
+            args.push("-b:a".into());
+            args.push(b.to_string());
+        }
+        if let Some(sr) = num_value(p, "sample_rate") {
+            args.push("-ar".into());
+            args.push(sr.to_string());
+        }
+    }
+    args.push(output.into());
+    args
+}
+
+/// 截图（extractFrame）
+pub fn build_extract_frame_args(
+    input: &str,
+    output: &str,
+    time_secs: Option<f64>,
+    resolution: Option<&str>,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
+    match time_secs {
+        Some(t) => args.push(format!("ss={}", t)),
+        None => args.push("ss=00:00:01".into()),
+    }
+    args.push("-vframes".into());
+    args.push("1".into());
+    if let Some(r) = resolution {
+        args.push("-vf".into());
+        args.push(format!("scale={}", r));
+    }
+    args.push(output.into());
+    args
+}
+
+/// 压缩视频（compressVideo）
+pub fn build_compress_args(input: &str, output: &str, params: Option<&Params>) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
+    if let Some(p) = params {
+        if let Some(crf) = num_value(p, "crf") {
+            args.push("-crf".into());
+            args.push(crf.to_string());
+        }
+        if let Some(c) = str_value(p, "codec") {
+            args.push("-c:v".into());
+            args.push(c);
+        }
+        if let Some(r) = str_value(p, "resolution") {
+            args.push("-vf".into());
+            args.push(format!("scale={}", r));
+        }
+        if let Some(b) = num_value(p, "bitrate") {
+            args.push("-b:v".into());
+            args.push(b.to_string());
+        }
+    }
+    args.push("-preset".into());
+    args.push("medium".into());
+    args.push(output.into());
+    args
+}
+
+/// 裁剪视频（trimVideo，stream copy）
+pub fn build_trim_video_args(
+    input: &str,
+    output: &str,
+    start: Option<f64>,
+    end: Option<f64>,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
+    if let Some(s) = start {
+        args.push(format!("ss={}", s));
+    }
+    if let Some(e) = end {
+        args.push(format!("to={}", e));
+    }
+    args.push("-c".into());
+    args.push("copy".into());
+    args.push(output.into());
+    args
+}
+
+/// 裁剪音频（trimAudio，stream copy）
+pub fn build_trim_audio_args(
+    input: &str,
+    output: &str,
+    start: Option<f64>,
+    end: Option<f64>,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
+    if let Some(s) = start {
+        args.push(format!("ss={}", s));
+    }
+    if let Some(e) = end {
+        args.push(format!("to={}", e));
+    }
+    args.push("-vn".into());
+    args.push("-c".into());
+    args.push("copy".into());
+    args.push(output.into());
+    args
+}
+
+/// 图片转换（convertImage）
+pub fn build_image_args(input: &str, output: &str, params: Option<&Params>) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
+    if let Some(p) = params {
+        if let Some(q) = num_value(p, "quality") {
+            // 与 electron 版一致：q = round((100 - quality)/100*31)
+            let q = ((100.0 - q) / 100.0 * 31.0).round() as i32;
+            args.push("-q:v".into());
+            args.push(q.to_string());
+        }
+        if let Some(r) = str_value(p, "resolution") {
+            args.push("-vf".into());
+            args.push(format!("scale={}", r));
+        }
+    }
+    args.push(output.into());
+    args
+}
+
+/// 运行 ffprobe获取媒体信息（复刻 ffprobe:getInfo）
+pub fn run_ffprobe(path: &str) -> Result<Value, String> {
+    let exe = crate::engines::resolve().ffprobe.clone();
+    let output = std::thread::spawn(move || {
+        std::process::Command::new(&exe)
+            .args([
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                path,
+            ])
+            .output()
+    })
+    .join()
+    .map_err(|e| format!("ffprobe 线程失败：{}", e))?;
+
+    let out = output?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    serde_json::from_str(&stdout).or_else(|_| {
+        Ok(serde_json::json!({
+            "error": "parse error",
+            "raw": stdout,
+        }))
+    })
+}
+
+// ── 取值辅助（params 是 string|number 混合 Record）─────────
+
+fn str_value(p: &Params, key: &str) -> Option<String> {
+    match key {
+        "codec" => p.codec.as_ref().and_then(|v| v.as_str().map(|s| s.to_string())),
+        "resolution" => p
+            .resolution
+            .as_ref()
+            .and_then(|v| v.as_str().map(|s| s.to_string())),
+        _ => None,
+    }
+}
+
+fn num_value(p: &Params, key: &str) -> Option<f64> {
+    match key {
+        "bitrate" => p.bitrate.as_ref().and_then(|v| v.as_f64()),
+        "crf" => p.crf.as_ref().and_then(|v| v.as_f64()),
+        "fps" => p.fps.as_ref().and_then(|v| v.as_f64()),
+        "sample_rate" => p.sample_rate.as_ref().and_then(|v| v.as_f64()),
+        "channels" => p.channels.as_ref().and_then(|v| v.as_f64()),
+        "quality" => p.quality.as_ref().and_then(|v| v.as_f64()),
+        _ => None,
+    }
+}
+
+/// 通用数值参数提取（start/end/time 等时间类参数）
+pub fn time_value(p: &Params, key: &str) -> Option<f64> {
+    match key {
+        "start" => p.start.as_ref().and_then(|v| v.as_f64()),
+        "end" => p.end.as_ref().and_then(|v| v.as_f64()),
+        "time" => p.time.as_ref().and_then(|v| v.as_f64()),
+        _ => None,
+    }
+}
+
+/// 校验输出路径可写（目录存在或可创建），给出友好错误而非让 ffmpeg 裸退
+pub fn ensure_output_writable(output: &str) -> Result<(), String> {
+    let path = std::path::Path::new(output);
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                return Err(format!("无法创建输出目录 {}：{}", dir.display(), e));
+            }
+        }
+    }
+    Ok(())
+}
