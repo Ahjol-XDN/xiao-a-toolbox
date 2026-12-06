@@ -381,11 +381,12 @@ pub fn build_extract_frame_args(
     time_val: Option<&str>,
     resolution: Option<&str>,
 ) -> Vec<String> {
-    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
-    match time_val {
-        Some(t) => args.push(format!("ss={}", t)),
-        None => args.push("ss=00:00:01".into()),
-    }
+    // 输入端 seek（-ss 在 -i 前），解码定位更快且更可靠
+    let mut args: Vec<String> = vec!["-y".into()];
+    args.push("-ss".into());
+    args.push(time_val.unwrap_or("00:00:01").to_string());
+    args.push("-i".into());
+    args.push(input.into());
     args.push("-vframes".into());
     args.push("1".into());
     if let Some(r) = resolution {
@@ -430,13 +431,19 @@ pub fn build_trim_video_args(
     start: Option<&str>,
     end: Option<&str>,
 ) -> Vec<String> {
-    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
+    // 输入端 seek：-ss/-to 放在 -i 之前，配合 -c copy 才能得到有效片段
+    // （输出侧 seek + copy 会产生空文件）
+    let mut args: Vec<String> = vec!["-y".into()];
     if let Some(s) = start {
-        args.push(format!("ss={}", s));
+        args.push("-ss".into());
+        args.push(s.to_string());
     }
     if let Some(e) = end {
-        args.push(format!("to={}", e));
+        args.push("-to".into());
+        args.push(e.to_string());
     }
+    args.push("-i".into());
+    args.push(input.into());
     args.push("-c".into());
     args.push("copy".into());
     args.push(output.into());
@@ -450,13 +457,17 @@ pub fn build_trim_audio_args(
     start: Option<&str>,
     end: Option<&str>,
 ) -> Vec<String> {
-    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
+    let mut args: Vec<String> = vec!["-y".into()];
     if let Some(s) = start {
-        args.push(format!("ss={}", s));
+        args.push("-ss".into());
+        args.push(s.to_string());
     }
     if let Some(e) = end {
-        args.push(format!("to={}", e));
+        args.push("-to".into());
+        args.push(e.to_string());
     }
+    args.push("-i".into());
+    args.push(input.into());
     args.push("-vn".into());
     args.push("-c".into());
     args.push("copy".into());

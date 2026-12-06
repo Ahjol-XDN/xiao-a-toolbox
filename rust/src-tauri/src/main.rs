@@ -15,7 +15,18 @@ mod store;
 use commands::*;
 use ffmpeg::RunningProcesses;
 
+fn panic_log(info: &std::panic::PanicHookInfo) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("xiaoa-panic.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{:?}", info);
+    }
+}
+
 fn main() {
+    // 把 panic 写入日志，避免 release 下无声退出难以排查
+    std::panic::set_hook(Box::new(panic_log));
+
     // 诊断模式：--engine-check 打印引擎解析结果后退出（CI / 排障用）
     if std::env::args().any(|a| a == "--engine-check") {
         let status = engines::status();
@@ -48,7 +59,7 @@ fn main() {
             println!("SELFTEST FAILED: input not found");
             return;
         }
-        let running = ffmpeg::RunningProcesses::new();
+        let running = RunningProcesses::new();
         let args = ffmpeg::build_video_args(&input, &output, None);
         println!("args:   {:?}", args);
         let rt = match tokio::runtime::Runtime::new() {
@@ -73,7 +84,7 @@ fn main() {
         return;
     }
 
-    tauri::Builder::default()
+    let run_result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(std::sync::Arc::new(RunningProcesses::new()))
@@ -112,6 +123,13 @@ fn main() {
             batch_convert,
             convert_cancel,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .run(tauri::generate_context!());
+
+    if let Err(e) = run_result {
+        use std::io::Write;
+        let path = std::env::temp_dir().join("xiaoa-panic.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "tauri run error: {}", e);
+        }
+    }
 }
