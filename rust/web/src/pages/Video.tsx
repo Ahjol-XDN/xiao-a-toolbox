@@ -121,10 +121,15 @@ export default function VideoPage({ forceMode }: VideoPageProps = {}) {
 
         const params: any = {};
         if (mode === "convert" || mode === "compress") {
-          if (codec && codec !== "copy") params.codec = codec;
-          if (resolution) params.resolution = resolution;
-          if (bitrate) params.bitrate = bitrate;
-          if (crf) params.crf = crf;
+          if (codec === "copy") {
+            // 流复制：不重新编码，大文件秒级完成
+            params.codec = "copy";
+          } else {
+            if (codec) params.codec = codec;
+            if (resolution) params.resolution = resolution;
+            if (bitrate) params.bitrate = bitrate;
+            if (crf) params.crf = crf;
+          }
         }
         if (mode === "trim") { params.start = startTime; params.end = endTime; }
         if (mode === "gif") { params.fps = gifFps; params.resolution = gifSize; }
