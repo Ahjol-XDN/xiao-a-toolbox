@@ -3,50 +3,72 @@
 //! 与 pdf:merge / pdf:split 的行为对齐：
 //!   merge  — 按顺序拼接多个 PDF 的所有页
 //!   split  — 按页码范围（1-based，闭区间）抽取子文档
+//!
+//! 实现说明：源文档的页字典通过间接引用指向 Contents/Resources，
+//! 跨文档复制时必须递归内联（inline）这些引用，否则目标文档会出现悬空引用。
+//! 这正是 pdf-lib copyPages 做的事，这里手工实现等价逻辑。
 
-use lopdf::{Document, Object};
+use lopdf::{Dictionary, Document, Object, ObjectId};
+
+/// 递归内联文档中的间接引用（Reference → 其指向的对象），返回可直接放入
+/// 目标文档的独立对象树。引用无法解析时降级为空字典，避免 panic。
+fn inline(doc: &Document, obj: &Object) -> Object {
+    match obj {
+        Object::Reference(id) => match doc.get_object(*id) {
+            Ok(inner) => inline(doc, inner),
+            Err(_) => Object::Dictionary(Dictionary::new()),
+        },
+        Object::Array(arr) => Object::Array(arr.iter().map(|o| inline(doc, o)).collect()),
+        Object::Dictionary(d) => {
+            let mut new = Dictionary::new();
+            for (k, v) in d.iter() {
+                new.set(k.clone(), inline(doc, v));
+            }
+            Object::Dictionary(new)
+        }
+        other => other.clone(),
+    }
+}
 
 /// 合并多个 PDF（pdf:merge）
 pub fn merge(input_paths: &[String], output: &str) -> Result<(), String> {
     let mut merged = Document::new();
+    let mut kids: Vec<ObjectId> = Vec::new();
 
     for path in input_paths {
         let doc = Document::load(path).map_err(|e| format!("打开 {} 失败：{}", path, e))?;
-        // 页树遍历：按文档页序收集页对象（线性化遍历保证顺序）
-        let mut stack: Vec<u64> = vec![doc.get_root()];
-        let mut visited = std::collections::HashSet::new();
-        while let Some(obj_num) = stack.pop() {
-            if !visited.insert(obj_num) {
-                continue;
-            }
-            match doc.get_object(obj_num) {
-                Ok(Object::Dictionary(dict)) => {
-                    if dict
-                        .get(b"Type")
-                        .and_then(|t| t.as_name())
-                        .map(|n| n == b"Pages".as_slice())
-                        == Some(true)
-                    {
-                        // Pages 节点：展开子节点与页
-                        if let Some(kids) = dict.get(b"Kids").and_then(|k| k.as_array()) {
-                            for kid in kids {
-                                if let Some(n) = kid.as_reference().map(|r| r.0) {
-                                    stack.push(n);
-                                }
-                            }
-                        }
-                    } else if dict
-                        .get(b"Type")
-                        .and_then(|t| t.as_name())
-                        .map(|n| n == b"Page".as_slice())
-                        == Some(true)
-                    {
-                        let cloned = Object::Dictionary(dict.clone());
-                        merged.add_page(cloned);
-                    }
-                }
-                _ => {}
-            }
+        // page_iter 按文档页序返回页对象号
+        for page_id in doc.page_iter() {
+            let page_obj = doc
+                .get_object(page_id)
+                .map_err(|e| format!("读取页面失败：{}", e))?;
+            let indep = inline(&doc, page_obj);
+            let new_id = merged.add_object(indep);
+            kids.push(new_id);
+        }
+    }
+
+    if kids.is_empty() {
+        return Err("没有可合并的页面".into());
+    }
+
+    // 构建 Pages 节点并挂到 Catalog
+    let mut pages_dict = Dictionary::new();
+    pages_dict.set(b"Type".as_slice(), Object::Name(b"Pages".to_vec()));
+    pages_dict.set(b"Count".as_slice(), Object::Integer(kids.len() as i64));
+    pages_dict.set(
+        b"Kids".as_slice(),
+        Object::Array(kids.into_iter().map(Object::Reference).collect()),
+    );
+    let pages_id = merged.add_object(Object::Dictionary(pages_dict));
+
+    match merged.catalog_mut() {
+        Ok(catalog) => catalog.set(b"Pages".as_slice(), Object::Reference(pages_id)),
+        Err(_) => {
+            let mut catalog_dict = Dictionary::new();
+            catalog_dict.set(b"Type".as_slice(), Object::Name(b"Catalog".to_vec()));
+            catalog_dict.set(b"Pages".as_slice(), Object::Reference(pages_id));
+            let _ = merged.add_object(Object::Dictionary(catalog_dict));
         }
     }
 
@@ -69,22 +91,23 @@ pub fn split(input: &str, output_dir: &str, ranges: &[(u32, u32)]) -> Result<Vec
 
     for (i, (start, end)) in ranges.iter().enumerate() {
         let mut new_doc = Document::new();
-        let s = start.max(1);
-        let e = end.min(total_pages);
+        let s = (*start).max(1);
+        let e = (*end).min(total_pages);
 
         for p in s..=e {
-            // get_pages 返回 BTreeMap<页码, 页对象号>，键即 1-based 页码
-            if let Some(page_obj_num) = doc.get_pages().get(&p) {
-                match doc.get_object(*page_obj_num) {
-                    Ok(Object::Dictionary(dict)) => {
-                        new_doc.add_page(Object::Dictionary(dict.clone()));
-                    }
-                    _ => {}
+            if let Some(page_id) = doc.get_pages().get(&p) {
+                if let Ok(page_obj) = doc.get_object(*page_id) {
+                    let indep = inline(&doc, page_obj);
+                    new_doc.add_object(indep);
                 }
             }
         }
 
-        let out_path = format!("{}\\split_{}.pdf", output_dir.trim_end_matches('\\'), i + 1);
+        let out_path = format!(
+            "{}\\split_{}.pdf",
+            output_dir.trim_end_matches('\\'),
+            i + 1
+        );
         new_doc
             .save(&out_path)
             .map_err(|e| format!("保存 split_{} 失败：{}", i + 1, e))?;

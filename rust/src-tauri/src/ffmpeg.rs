@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
 use crate::models::Params;
 
 /// 运行中的进程 PID 集合（用于 convert:cancel）
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct RunningProcesses {
     pub pids: Mutex<Vec<u32>>,
 }
@@ -70,11 +70,10 @@ pub fn parse_ffmpeg_progress(line: &str) -> Option<crate::models::ProgressInfo> 
     let time_str = regex_like_time(rest)?;
     let time_seconds = parse_hhmmss(time_str)?;
 
-    let duration_seconds = extract_duration(line)?;
-    let percent = if duration_seconds > 0.0 {
-        ((time_seconds / duration_seconds) * 100.0).round() as u32
-    } else {
-        0
+    // 与 electron 版一致：Duration 缺失时 percent 为 0，但仍返回进度
+    let percent = match extract_duration(line) {
+        Some(d) if d > 0.0 => ((time_seconds / d) * 100.0).round() as u32,
+        _ => 0,
     };
     let percent = percent.min(100);
     let speed = extract_speed(line);
@@ -90,20 +89,23 @@ pub fn parse_ffmpeg_progress(line: &str) -> Option<crate::models::ProgressInfo> 
 /// 手写正则等价物：匹配 HH:MM:SS.cc（不引入 regex crate）
 fn regex_like_time(s: &str) -> Option<&str> {
     let bytes = s.as_bytes();
-    if bytes.len() < 8 || bytes[2] != b':' || bytes[5] != b':' || bytes[7] != b'.' {
+    // HH:MM:SS.cc — 小数点在索引 8（秒是两位数）
+    if bytes.len() < 11 || bytes[2] != b':' || bytes[5] != b':' || bytes[8] != b'.' {
         return None;
     }
     if !(bytes[0].is_ascii_digit()
         && bytes[1].is_ascii_digit()
         && bytes[3].is_ascii_digit()
         && bytes[4].is_ascii_digit()
-        && bytes[6].is_ascii_digit())
+        && bytes[6].is_ascii_digit()
+        && bytes[7].is_ascii_digit())
     {
         return None;
     }
+    // 截断到第一个非时间字符（空白、逗号等）
     let end = s
         .char_indices()
-        .find(|(_, c)| c.is_whitespace())
+        .find(|(_, c)| !c.is_ascii_digit() && *c != ':' && *c != '.')
         .map(|(i, _)| i)
         .unwrap_or(s.len());
     Some(&s[..end])
@@ -133,7 +135,7 @@ fn extract_speed(line: &str) -> String {
     if let Some(idx) = line.find("speed=") {
         let rest = line[idx + "speed=".len()..].trim_start();
         let end = rest
-            .find(|c: char| !c.is_ascii_digit() && c != '.' && c != 'x')
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
             .unwrap_or(rest.len());
         if end > 0 {
             return format!("{}x", &rest[..end]);
@@ -144,8 +146,9 @@ fn extract_speed(line: &str) -> String {
 
 /// 探测 PATH 中的引擎是否可用（--version 快速验证）
 pub fn probe_available(program: &std::path::Path) -> bool {
+    let program = program.to_path_buf();
     std::thread::spawn(move || {
-        std::process::Command::new(program)
+        std::process::Command::new(&program)
             .arg("--version")
             .output()
             .is_ok()
@@ -173,7 +176,7 @@ pub async fn run_ffmpeg(
         .spawn()
         .map_err(|e| format!("启动 FFmpeg 失败（{}）：{}", exe.display(), e))?;
 
-    let pid = child.id();
+    let pid = child.id().unwrap_or(0);
     running.register(pid).await;
 
     let stderr = match child.stderr.take() {
@@ -416,7 +419,8 @@ pub fn build_image_args(input: &str, output: &str, params: Option<&Params>) -> V
 /// 运行 ffprobe获取媒体信息（复刻 ffprobe:getInfo）
 pub fn run_ffprobe(path: &str) -> Result<Value, String> {
     let exe = crate::engines::resolve().ffprobe.clone();
-    let output = std::thread::spawn(move || {
+    let path = path.to_owned();
+    let out = std::thread::spawn(move || {
         std::process::Command::new(&exe)
             .args([
                 "-v",
@@ -425,14 +429,13 @@ pub fn run_ffprobe(path: &str) -> Result<Value, String> {
                 "json",
                 "-show_format",
                 "-show_streams",
-                path,
+                &path,
             ])
             .output()
     })
     .join()
-    .map_err(|e| format!("ffprobe 线程失败：{}", e))?;
-
-    let out = output?;
+    .map_err(|e| format!("ffprobe thread join failed: {:?}", e))?
+    .map_err(|e| format!("ffprobe execution failed: {}", e))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -444,7 +447,6 @@ pub fn run_ffprobe(path: &str) -> Result<Value, String> {
         }))
     })
 }
-
 // ── 取值辅助（params 是 string|number 混合 Record）─────────
 
 fn str_value(p: &Params, key: &str) -> Option<String> {

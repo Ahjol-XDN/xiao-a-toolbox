@@ -38,7 +38,7 @@ pub async fn dialog_open_file(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct FileFilter {
+pub struct FileFilter {
     name: String,
     extensions: Vec<String>,
 }
@@ -53,7 +53,7 @@ pub async fn dialog_open_directory(app: AppHandle) -> Result<Option<String>, Str
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SaveOptions {
+pub struct SaveOptions {
     filters: Option<Vec<FileFilter>>,
     default_path: Option<String>,
 }
@@ -142,7 +142,7 @@ async fn run_conversion(
     let output = opts.output_path.clone();
     ffmpeg::ensure_output_writable(&output)?;
 
-    let args = build(&opts.input_path, &output, opts.params.as_deref());
+    let args = build(&opts.input_path, &output, opts.params.as_ref());
     let label = format!("{}.{}", file_stem(&opts.input_path), opts.format);
     ffmpeg::run_ffmpeg(app, &args, running, &label).await?;
     Ok(output)
@@ -152,7 +152,7 @@ async fn run_conversion(
 pub async fn ffmpeg_convert_video(
     app: AppHandle,
     opts: ConvertOptions,
-    running: State<'_, RunningProcesses>,
+    running: State<'_, std::sync::Arc<RunningProcesses>>,
 ) -> Result<String, String> {
     run_conversion(&app, &opts, &running, ffmpeg::build_video_args).await
 }
@@ -161,7 +161,7 @@ pub async fn ffmpeg_convert_video(
 pub async fn ffmpeg_convert_audio(
     app: AppHandle,
     opts: ConvertOptions,
-    running: State<'_, RunningProcesses>,
+    running: State<'_, std::sync::Arc<RunningProcesses>>,
 ) -> Result<String, String> {
     run_conversion(&app, &opts, &running, ffmpeg::build_audio_args).await
 }
@@ -170,7 +170,7 @@ pub async fn ffmpeg_convert_audio(
 pub async fn ffmpeg_convert_video_to_gif(
     app: AppHandle,
     opts: ConvertOptions,
-    running: State<'_, RunningProcesses>,
+    running: State<'_, std::sync::Arc<RunningProcesses>>,
 ) -> Result<String, String> {
     let output = opts.output_path.clone();
     ffmpeg::ensure_output_writable(&output)?;
@@ -194,7 +194,7 @@ pub async fn ffmpeg_convert_video_to_gif(
 pub async fn ffmpeg_extract_audio(
     app: AppHandle,
     opts: ConvertOptions,
-    running: State<'_, RunningProcesses>,
+    running: State<'_, std::sync::Arc<RunningProcesses>>,
 ) -> Result<String, String> {
     run_conversion(&app, &opts, &running, ffmpeg::build_extract_audio_args).await
 }
@@ -203,7 +203,7 @@ pub async fn ffmpeg_extract_audio(
 pub async fn ffmpeg_extract_frame(
     app: AppHandle,
     opts: ConvertOptions,
-    running: State<'_, RunningProcesses>,
+    running: State<'_, std::sync::Arc<RunningProcesses>>,
 ) -> Result<String, String> {
     let output = opts.output_path.clone();
     ffmpeg::ensure_output_writable(&output)?;
@@ -231,7 +231,7 @@ pub async fn ffmpeg_extract_frame(
 pub async fn ffmpeg_compress_video(
     app: AppHandle,
     opts: ConvertOptions,
-    running: State<'_, RunningProcesses>,
+    running: State<'_, std::sync::Arc<RunningProcesses>>,
 ) -> Result<String, String> {
     run_conversion(&app, &opts, &running, ffmpeg::build_compress_args).await
 }
@@ -240,7 +240,7 @@ pub async fn ffmpeg_compress_video(
 pub async fn ffmpeg_trim_video(
     app: AppHandle,
     opts: ConvertOptions,
-    running: State<'_, RunningProcesses>,
+    running: State<'_, std::sync::Arc<RunningProcesses>>,
 ) -> Result<String, String> {
     let output = opts.output_path.clone();
     ffmpeg::ensure_output_writable(&output)?;
@@ -256,7 +256,7 @@ pub async fn ffmpeg_trim_video(
 pub async fn ffmpeg_trim_audio(
     app: AppHandle,
     opts: ConvertOptions,
-    running: State<'_, RunningProcesses>,
+    running: State<'_, std::sync::Arc<RunningProcesses>>,
 ) -> Result<String, String> {
     let output = opts.output_path.clone();
     ffmpeg::ensure_output_writable(&output)?;
@@ -282,7 +282,7 @@ pub struct AudioMergeOptions {
 pub async fn ffmpeg_audio_merge(
     app: AppHandle,
     opts: AudioMergeOptions,
-    running: State<'_, RunningProcesses>,
+    running: State<'_, std::sync::Arc<RunningProcesses>>,
 ) -> Result<String, String> {
     ffmpeg::ensure_output_writable(&opts.output_path)?;
 
@@ -326,7 +326,7 @@ pub async fn ffmpeg_audio_merge(
 pub async fn ffmpeg_convert_image(
     app: AppHandle,
     opts: ConvertOptions,
-    running: State<'_, RunningProcesses>,
+    running: State<'_, std::sync::Arc<RunningProcesses>>,
 ) -> Result<String, String> {
     run_conversion(&app, &opts, &running, ffmpeg::build_image_args).await
 }
@@ -335,7 +335,7 @@ pub async fn ffmpeg_convert_image(
 
 #[tauri::command]
 pub async fn pandoc_convert_document(
-    app: AppHandle,
+    _app: AppHandle,
     opts: ConvertOptions,
 ) -> Result<String, String> {
     let output = opts.output_path.clone();
@@ -375,7 +375,8 @@ pub struct PdfMergeOptions {
 #[tauri::command]
 pub async fn pdf_merge(opts: PdfMergeOptions) -> Result<String, String> {
     ffmpeg::ensure_output_writable(&opts.output_path)?;
-    pdf::merge(&opts.input_paths, &opts.output_path)
+    pdf::merge(&opts.input_paths, &opts.output_path)?;
+    Ok(opts.output_path.clone())
 }
 
 #[derive(Deserialize)]
@@ -405,10 +406,9 @@ pub async fn pdf_split(opts: PdfSplitOptions) -> Result<Vec<String>, String> {
 pub async fn batch_convert(
     app: AppHandle,
     tasks: Vec<ConvertOptions>,
-    running: State<'_, RunningProcesses>,
+    running: State<'_, std::sync::Arc<RunningProcesses>>,
 ) -> Result<Vec<String>, String> {
     let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-    let total = tasks.len();
 
     let mut handles = Vec::new();
     for (i, task) in tasks.into_iter().enumerate() {
@@ -417,7 +417,6 @@ pub async fn batch_convert(
         let running = running.inner().clone();
         handles.push(tokio::spawn(async move {
             let _permit = sem.acquire_owned().await;
-            let label = format!("[{}/{}] {}", i + 1, total, file_stem(&task.input_path));
             run_conversion(&app, &task, &running, ffmpeg::build_video_args).await
         }));
     }
@@ -433,7 +432,7 @@ pub async fn batch_convert(
 }
 
 #[tauri::command]
-pub async fn convert_cancel(running: State<'_, RunningProcesses>) -> Result<(), String> {
+pub async fn convert_cancel(running: State<'_, std::sync::Arc<RunningProcesses>>) -> Result<(), String> {
     running.cancel_all().await;
     Ok(())
 }

@@ -19,7 +19,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .manage(RunningProcesses::new())
+        .manage(std::sync::Arc::new(RunningProcesses::new()))
         .invoke_handler(tauri::generate_handler![
             // 对话框
             dialog_open_file,
