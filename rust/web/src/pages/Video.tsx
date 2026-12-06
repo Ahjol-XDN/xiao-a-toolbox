@@ -46,6 +46,7 @@ export default function VideoPage({ forceMode }: VideoPageProps = {}) {
   const [codec, setCodec] = useState("libx264");
   const [resolution, setResolution] = useState("");
   const [crf, setCrf] = useState(23);
+  const [hwaccel, setHwaccel] = useState(true);
   const [bitrate, setBitrate] = useState("");
   const [startTime, setStartTime] = useState("00:00:00");
   const [endTime, setEndTime] = useState("00:00:10");
@@ -129,6 +130,7 @@ export default function VideoPage({ forceMode }: VideoPageProps = {}) {
             if (resolution) params.resolution = resolution;
             if (bitrate) params.bitrate = bitrate;
             if (crf) params.crf = crf;
+            params.hwaccel = hwaccel;
           }
         }
         if (mode === "trim") { params.start = startTime; params.end = endTime; }
@@ -221,6 +223,12 @@ export default function VideoPage({ forceMode }: VideoPageProps = {}) {
         <div className="mt-4 rounded-xl border p-5 space-y-4" style={{ background: "var(--bg-card)", borderColor: "var(--border-subtle)", boxShadow: "var(--shadow-sm)" }}>
           {mode === "convert" && <FormatSelector formats={VIDEO_FORMATS} value={format} onChange={setFormat} label="输出格式" />}
           <FormatSelector formats={CODECS} value={codec} onChange={setCodec} label="视频编码" />
+          <div className="flex items-center gap-2 mb-4 -mt-1">
+            <input id="hwaccel" type="checkbox" checked={hwaccel} onChange={(e) => setHwaccel(e.target.checked)} className="accent-[#0078d4]" />
+            <label htmlFor="hwaccel" className="text-xs cursor-pointer" style={{ color: "var(--text-tertiary)" }}>
+              硬件加速（GPU 编码，更快；不支持时自动回退 CPU）
+            </label>
+          </div>
           <FormatSelector formats={RESOLUTIONS} value={resolution} onChange={setResolution} label="分辨率" />
           <div>
             <label className="block text-sm font-medium mb-2" style={{ color: "var(--text-secondary)" }}>CRF 质量 ({crf})</label>

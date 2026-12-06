@@ -122,6 +122,64 @@ pub fn ensure_engines() -> Result<(), String> {
     Ok(())
 }
 
+/// GPU hardware encoder detection (cached once per process)
+struct HwEncoders {
+    h264: Option<&'static str>,
+    hevc: Option<&'static str>,
+}
+
+static HW_CACHE: OnceLock<HwEncoders> = OnceLock::new();
+
+fn probe_encoder(exe: &std::path::Path, enc: &str) -> bool {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args([
+        "-hide_banner",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:s=64x64:d=0.1",
+        "-c:v",
+        enc,
+        "-f",
+        "null",
+        "-",
+    ]);
+    cmd.stdout(std::process::Stdio::null());
+    cmd.stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+/// Returns an available hardware encoder for the codec ("h264" / "hevc")
+pub fn hardware_encoder(codec: &str) -> Option<&'static str> {
+    let cache = HW_CACHE.get_or_init(|| {
+        let exe = &resolve().ffmpeg;
+        let mut h264 = None;
+        let mut hevc = None;
+        for cand in ["h264_nvenc", "h264_qsv", "h264_amf"] {
+            if probe_encoder(exe, cand) {
+                h264 = Some(cand);
+                break;
+            }
+        }
+        for cand in ["hevc_nvenc", "hevc_qsv", "hevc_amf"] {
+            if probe_encoder(exe, cand) {
+                hevc = Some(cand);
+                break;
+            }
+        }
+        HwEncoders { h264, hevc }
+    });
+    match codec {
+        "hevc" | "libx265" => cache.hevc,
+        _ => cache.h264,
+    }
+}
+
 /// Diagnostic helper (used by tests)
 pub fn engine_root() -> Option<PathBuf> {
     find_engine_root()

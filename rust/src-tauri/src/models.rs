@@ -41,6 +41,9 @@ pub struct Params {
     pub time: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toc: Option<bool>,
+    /// 是否优先使用 GPU 硬件编码器（QSV/NVENC/AMF）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hwaccel: Option<bool>,
 }
 
 impl Params {

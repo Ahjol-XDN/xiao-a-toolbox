@@ -304,9 +304,41 @@ pub async fn run_ffmpeg(
 pub fn build_video_args(input: &str, output: &str, params: Option<&Params>) -> Vec<String> {
     let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
     if let Some(p) = params {
-        if let Some(c) = str_value(p, "codec") {
-            args.push("-c:v".into());
-            args.push(c);
+        let codec = str_value(p, "codec");
+        let is_copy = codec.as_deref() == Some("copy");
+        let wants_hw = p.hwaccel.unwrap_or(false);
+        // 选择编码器：copy 优先，其次 GPU 硬件编码，最后指定/默认软件编码
+        let hw = if wants_hw && !is_copy && codec.as_deref().map_or(true, |c| c == "libx264" || c == "libx265") {
+            crate::engines::hardware_encoder(match codec.as_deref() {
+                Some("libx265") => "hevc",
+                _ => "h264",
+            })
+        } else {
+            None
+        };
+        let mut software = false;
+        match (is_copy, hw, codec.clone()) {
+            (true, _, _) => {
+                args.push("-c:v".into());
+                args.push("copy".into());
+            }
+            (false, Some(hw), _) => {
+                args.push("-c:v".into());
+                args.push(hw.to_string());
+            }
+            (false, None, Some(c)) => {
+                args.push("-c:v".into());
+                args.push(c);
+                software = true;
+            }
+            (false, None, None) => {
+                software = true;
+            }
+        }
+        // 软件编码：默认用 veryfast 预设，明显更快
+        if software {
+            args.push("-preset".into());
+            args.push("veryfast".into());
         }
         if let Some(b) = value_string(p, "bitrate") {
             args.push("-b:v".into());
@@ -669,6 +701,7 @@ mod tests {
             end: None,
             time: None,
             toc: None,
+            hwaccel: None,
         };
         let args = build_video_args("in.mp4", "out.mkv", Some(&params));
         assert_eq!(
@@ -679,6 +712,8 @@ mod tests {
                 "in.mp4",
                 "-c:v",
                 "libx264",
+                "-preset",
+                "veryfast",
                 "-b:v",
                 "2000",
                 "-vf",
