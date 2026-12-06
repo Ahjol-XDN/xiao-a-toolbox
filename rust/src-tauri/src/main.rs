@@ -16,6 +16,15 @@ use commands::*;
 use ffmpeg::RunningProcesses;
 
 fn main() {
+    // 诊断模式：--engine-check 打印引擎解析结果后退出（CI / 排障用）
+    if std::env::args().any(|a| a == "--engine-check") {
+        let status = engines::status();
+        println!("{}", serde_json::to_string_pretty(&status).unwrap_or_default());
+        println!("ffmpeg: {}", engines::resolve().ffmpeg.display());
+        println!("pandoc: {}", engines::resolve().pandoc.display());
+        return;
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
