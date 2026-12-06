@@ -186,7 +186,7 @@ pub async fn ffmpeg_convert_video_to_gif(
         .unwrap_or_else(|| "480:-1".into());
     let args = ffmpeg::build_gif_args(&opts.input_path, &output, fps, &resolution);
     let label = format!("{} → GIF", file_stem(&opts.input_path));
-    ffmpeg::run_ffmpeg(&app, &args, &running, &label).await?;
+    ffmpeg::run_ffmpeg(Some(&app), &args, &running, &label).await?;
     Ok(output)
 }
 
@@ -223,7 +223,7 @@ pub async fn ffmpeg_extract_frame(
         resolution.as_deref(),
     );
     let label = format!("{} → 截图", file_stem(&opts.input_path));
-    ffmpeg::run_ffmpeg(&app, &args, &running, &label).await?;
+    ffmpeg::run_ffmpeg(Some(&app), &args, &running, &label).await?;
     Ok(output)
 }
 
@@ -253,7 +253,7 @@ pub async fn ffmpeg_trim_video(
         end.as_deref(),
     );
     let label = format!("{} → 裁剪", file_stem(&opts.input_path));
-    ffmpeg::run_ffmpeg(&app, &args, &running, &label).await?;
+    ffmpeg::run_ffmpeg(Some(&app), &args, &running, &label).await?;
     Ok(output)
 }
 
@@ -274,7 +274,7 @@ pub async fn ffmpeg_trim_audio(
         end.as_deref(),
     );
     let label = format!("{} → 裁剪", file_stem(&opts.input_path));
-    ffmpeg::run_ffmpeg(&app, &args, &running, &label).await?;
+    ffmpeg::run_ffmpeg(Some(&app), &args, &running, &label).await?;
     Ok(output)
 }
 
@@ -326,7 +326,7 @@ pub async fn ffmpeg_audio_merge(
         opts.input_paths.len(),
         file_stem(&opts.output_path)
     );
-    let result = ffmpeg::run_ffmpeg(&app, &args, &running, &label).await;
+    let result = ffmpeg::run_ffmpeg(Some(&app), &args, &running, &label).await;
     let _ = tokio::fs::remove_file(&list_path).await;
     result?;
     Ok(opts.output_path)

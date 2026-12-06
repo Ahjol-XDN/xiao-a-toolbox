@@ -58,6 +58,7 @@ export default function VideoPage({ forceMode }: VideoPageProps = {}) {
   const [progress, setProgress] = useState<any>(null);
   const [outputDir, setOutputDir] = useState("");
   const [results, setResults] = useState<{ ok: number; fail: number }>({ ok: 0, fail: 0 });
+  const [lastErrors, setLastErrors] = useState<string[]>([]);
 
   useEffect(() => {
     getConfig().then((cfg: any) => { if (cfg?.outputDir) setOutputDir(cfg.outputDir); });
@@ -100,6 +101,7 @@ export default function VideoPage({ forceMode }: VideoPageProps = {}) {
     if (files.length === 0) return;
     setRunning(true);
     setResults({ ok: 0, fail: 0 });
+    setLastErrors([]);
     setProgress({ percent: 0, time: "", speed: "", raw: "" });
     startProgress(setProgress);
 
@@ -137,6 +139,7 @@ export default function VideoPage({ forceMode }: VideoPageProps = {}) {
         addHistory({ input: input.path, output: savePath, format: ext, mode, status: "success" });
       } catch (err: any) {
         fail++;
+        setLastErrors((prev) => [...prev, String(err?.message ?? err)]);
         addHistory({ input: files[i].path, output: "", format: getExt(), mode, status: "failed" });
       }
       setProgress({ percent: Math.round(((i + 1) / total) * 100), time: `${i + 1}/${total}`, speed: "", raw: "" });
@@ -297,10 +300,19 @@ export default function VideoPage({ forceMode }: VideoPageProps = {}) {
       <ProgressPanel running={running} progress={progress} onCancel={cancelConvert} />
 
       {!running && (results.ok > 0 || results.fail > 0) && (
-        <div className="mt-3 flex gap-3 text-xs">
-          {results.ok > 0 && <span style={{ color: "#107c10" }}>成功 {results.ok} 个</span>}
-          {results.fail > 0 && <span style={{ color: "#c42b1c" }}>失败 {results.fail} 个</span>}
-        </div>
+        <div className="mt-3 text-xs">
+            <div className="flex gap-3">
+              {results.ok > 0 && <span style={{ color: "#107c10" }}>成功 {results.ok} 个</span>}
+              {results.fail > 0 && <span style={{ color: "#c42b1c" }}>失败 {results.fail} 个</span>}
+            </div>
+            {lastErrors.length > 0 && (
+              <div className="mt-2 space-y-1" style={{ color: "#c42b1c" }}>
+                {lastErrors.map((e, i) => (
+                  <p key={i} className="break-all">× {e}</p>
+                ))}
+              </div>
+            )}
+          </div>
       )}
 
       {outputDir && (

@@ -159,7 +159,7 @@ pub fn probe_available(program: &std::path::Path) -> bool {
 
 /// 运行 ffmpeg，实时把进度事件发射到前端（复刻 runFfmpeg + sendProgress）
 pub async fn run_ffmpeg(
-    app: &tauri::AppHandle,
+    app: Option<&tauri::AppHandle>,
     args: &[String],
     running: &RunningProcesses,
     label: &str,
@@ -201,8 +201,10 @@ pub async fn run_ffmpeg(
         }
         if let Some(mut info) = parse_ffmpeg_progress(&line_buf) {
             info.raw = format!("[{}] {}", label, info.raw.trim());
-            use tauri::Emitter;
-            let _ = app.emit("progress", info);
+            if let Some(app) = app {
+                use tauri::Emitter;
+                let _ = app.emit("progress", info);
+            }
         }
     }
 

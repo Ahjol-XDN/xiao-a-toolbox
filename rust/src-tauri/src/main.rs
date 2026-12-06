@@ -25,6 +25,54 @@ fn main() {
         return;
     }
 
+    // 无头转换自检：--selftest <input> <output>
+    // 走与 UI 命令完全相同的参数构建 + 进程运行路径，用于排障 / CI。
+    if std::env::args().any(|a| a == "--selftest") {
+        let argv: Vec<String> = std::env::args().collect();
+        let pos = argv.iter().position(|a| a == "--selftest").unwrap();
+        let input = match argv.get(pos + 1) {
+            Some(v) => v.clone(),
+            None => {
+                println!("usage: --selftest <input> <output>");
+                return;
+            }
+        };
+        let output = argv
+            .get(pos + 2)
+            .cloned()
+            .unwrap_or_else(|| format!("{}.out.mkv", input));
+
+        println!("input:  {}", input);
+        println!("output: {}", output);
+        if !std::path::Path::new(&input).exists() {
+            println!("SELFTEST FAILED: input not found");
+            return;
+        }
+        let running = ffmpeg::RunningProcesses::new();
+        let args = ffmpeg::build_video_args(&input, &output, None);
+        println!("args:   {:?}", args);
+        let rt = match tokio::runtime::Runtime::new() {
+            Ok(rt) => rt,
+            Err(e) => {
+                println!("SELFTEST FAILED: runtime {}", e);
+                return;
+            }
+        };
+        let res = rt.block_on(ffmpeg::run_ffmpeg(None, &args, &running, "selftest"));
+        match res {
+            Ok(()) => {
+                let size = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
+                if size > 0 {
+                    println!("SELFTEST PASSED: {} bytes", size);
+                } else {
+                    println!("SELFTEST FAILED: output empty");
+                }
+            }
+            Err(e) => println!("SELFTEST FAILED: {}", e),
+        }
+        return;
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
