@@ -362,8 +362,11 @@ pub async fn pandoc_convert_document(
         args.push("--toc".into());
     }
 
-    let out = tokio::process::Command::new(&pandoc)
-        .args(&args)
+    let mut pandoc_cmd = tokio::process::Command::new(&pandoc);
+    pandoc_cmd.args(&args);
+    #[cfg(windows)]
+    pandoc_cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let out = pandoc_cmd
         .output()
         .await
         .map_err(|e| format!("启动 Pandoc 失败（{}）：{}", pandoc.display(), e))?;

@@ -47,15 +47,16 @@ impl RunningProcesses {
 async fn kill_pid(pid: u32) {
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill")
-            .args([
-                "/PID".to_string(),
-                pid.to_string(),
-                "/F".to_string(),
-                "/T".to_string(),
-            ])
-            .output()
-            .await;
+        let mut tk = Command::new("taskkill");
+        tk.args([
+            "/PID".to_string(),
+            pid.to_string(),
+            "/F".to_string(),
+            "/T".to_string(),
+        ]);
+        #[cfg(windows)]
+        tk.creation_flags(0x0800_0000);
+        let _ = tk.output().await;
     }
     #[cfg(not(windows))]
     {
@@ -156,10 +157,14 @@ fn extract_speed(line: &str) -> String {
 pub fn probe_available(program: &std::path::Path) -> bool {
     let program = program.to_path_buf();
     std::thread::spawn(move || {
-        std::process::Command::new(&program)
-            .arg("--version")
-            .output()
-            .is_ok()
+        let mut cmd = std::process::Command::new(&program);
+        cmd.arg("--version");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.output().is_ok()
     })
     .join()
     .unwrap_or(false)
@@ -176,11 +181,15 @@ pub async fn run_ffmpeg(
 
     let exe = crate::engines::resolve().ffmpeg.clone();
 
-    let mut child = Command::new(&exe)
-        .args(args)
+    let mut cmd = Command::new(&exe);
+    cmd.args(args)
         .stderr(Stdio::piped())
         .stdout(Stdio::null())
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    // 关键：GUI 程序启动 console 子进程必须隐藏窗口，否则会弹出黑色控制台
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("启动 FFmpeg 失败（{}）：{}", exe.display(), e))?;
 
@@ -499,17 +508,22 @@ pub fn run_ffprobe(path: &str) -> Result<Value, String> {
     let exe = crate::engines::resolve().ffprobe.clone();
     let path = path.to_owned();
     let out = std::thread::spawn(move || {
-        std::process::Command::new(&exe)
-            .args([
-                "-v",
-                "quiet",
-                "-print_format",
-                "json",
-                "-show_format",
-                "-show_streams",
-                &path,
-            ])
-            .output()
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args([
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            &path,
+        ]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.output()
     })
     .join()
     .map_err(|e| format!("ffprobe thread join failed: {:?}", e))?

@@ -26,10 +26,13 @@ export default function ProgressPanel({ running, progress, onCancel }: Props) {
         <button onClick={onCancel} className="mt-3 text-sm font-medium transition-colors hover:opacity-80" style={{ color: "#c42b1c" }}>取消转换</button>
       )}
       {logs.length > 0 && (
-        <div className="mt-3 rounded-lg p-3 max-h-24 overflow-y-auto" style={{ background: "var(--bg-secondary)" }}>
-          {logs.map((log, i) => (
-            <pre key={i} className="text-xs font-mono whitespace-pre-wrap" style={{ color: "var(--text-secondary)" }}>{log}</pre>
-          ))}
+        <div className="mt-5">
+          <p className="text-xs mb-1.5" style={{ color: "var(--text-tertiary)" }}>实时日志（ffmpeg 输出）</p>
+          <div className="rounded-lg p-3 max-h-24 overflow-y-auto" style={{ background: "var(--bg-secondary)" }}>
+            {logs.map((log, i) => (
+              <pre key={i} className="text-xs font-mono whitespace-pre-wrap" style={{ color: "var(--text-secondary)" }}>{log}</pre>
+            ))}
+          </div>
         </div>
       )}
     </div>

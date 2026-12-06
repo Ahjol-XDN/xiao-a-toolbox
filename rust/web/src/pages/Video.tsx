@@ -114,7 +114,10 @@ export default function VideoPage({ forceMode }: VideoPageProps = {}) {
         const input = files[i];
         const ext = getExt();
         const savePath = await resolveOutput(input, ext);
-        if (!savePath) { fail++; continue; }
+        if (!savePath) {
+          setLastErrors((prev) => [...prev, `${input.name}：未选择输出位置，已跳过`]);
+          continue;
+        }
 
         const params: any = {};
         if (mode === "convert" || mode === "compress") {
