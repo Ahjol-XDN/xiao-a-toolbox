@@ -38,9 +38,39 @@ fn write_json(path: &PathBuf, value: &Value) -> Result<(), String> {
 
 // ── config ────────────────────────────────────────────────
 
+/// 桌面目录（兼容 OneDrive 重定向）
+fn desktop_dir() -> Option<PathBuf> {
+    let home = std::env::var("USERPROFILE").ok()?;
+    let candidates = [
+        PathBuf::from(&home).join("Desktop"),
+        PathBuf::from(&home).join("OneDrive").join("Desktop"),
+        PathBuf::from(&home).join("OneDrive").join("桌面"),
+    ];
+    for c in candidates {
+        if c.is_dir() {
+            return Some(c);
+        }
+    }
+    Some(PathBuf::from(home))
+}
+
 pub fn config_get(key: Option<String>) -> Result<Value, String> {
     let path = app_data_dir().join("config.json");
-    let cfg = read_json(&path);
+    let mut cfg = read_json(&path);
+    if !cfg.is_object() {
+        cfg = Value::Object(Default::default());
+    }
+    // 默认输出目录：桌面（用户未显式配置时）
+    if cfg.get("outputDir").map(|v| v.is_null()).unwrap_or(true) {
+        if let Some(desktop) = desktop_dir() {
+            if let Some(obj) = cfg.as_object_mut() {
+                obj.insert(
+                    "outputDir".into(),
+                    Value::String(desktop.to_string_lossy().into_owned()),
+                );
+            }
+        }
+    }
     match key {
         Some(k) => Ok(cfg.get(&k).cloned().unwrap_or(Value::Null)),
         None => Ok(cfg),
