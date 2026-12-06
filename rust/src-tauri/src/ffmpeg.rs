@@ -6,7 +6,7 @@
 use std::process::Stdio;
 
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::Mutex;
 
@@ -65,13 +65,21 @@ async fn kill_pid(pid: u32) {
 
 /// 解析 ffmpeg stderr 的进度行（复刻 parseFfmpegProgress）
 pub fn parse_ffmpeg_progress(line: &str) -> Option<crate::models::ProgressInfo> {
+    parse_progress_with_duration(line, extract_duration(line))
+}
+
+/// 进度解析核心：duration 可由调用方跨行持有（ffmpeg 的 Duration 只出现在文件头行）
+pub fn parse_progress_with_duration(
+    line: &str,
+    duration: Option<f64>,
+) -> Option<crate::models::ProgressInfo> {
     let time_idx = line.find("time=")?;
     let rest = &line[time_idx + 5..];
     let time_str = regex_like_time(rest)?;
     let time_seconds = parse_hhmmss(time_str)?;
 
     // 与 electron 版一致：Duration 缺失时 percent 为 0，但仍返回进度
-    let percent = match extract_duration(line) {
+    let percent = match duration {
         Some(d) if d > 0.0 => ((time_seconds / d) * 100.0).round() as u32,
         _ => 0,
     };
@@ -179,7 +187,7 @@ pub async fn run_ffmpeg(
     let pid = child.id().unwrap_or(0);
     running.register(pid).await;
 
-    let stderr = match child.stderr.take() {
+    let mut stderr = match child.stderr.take() {
         Some(s) => s,
         None => {
             running.unregister(pid).await;
@@ -187,24 +195,81 @@ pub async fn run_ffmpeg(
         }
     };
 
-    let mut reader = BufReader::new(stderr);
-    let mut line_buf = String::new();
+    // ffmpeg 的进度行以 \r 结尾（同一行反复刷新），必须按块读取并同时按 \r/\n 切分，
+    // 否则会一直缓冲到进程结束。Duration 只出现在文件头行，需要跨行记住。
+    let mut duration: Option<f64> = None;
+    let mut pending = String::new();
+    let mut buf = [0u8; 8192];
+    let debug = std::env::var("XIAOA_DEBUG")
+        .ok()
+        .map(|_| std::env::temp_dir().join("xiaoa-ffmpeg.log"));
+    let parsed_count = std::cell::Cell::new(0usize);
+    let emitted_count = std::cell::Cell::new(0usize);
+
+    let emit_line = |line: &str,
+                     duration: &mut Option<f64>,
+                     parsed: &std::cell::Cell<usize>,
+                     emitted: &std::cell::Cell<usize>| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Some(d) = extract_duration(trimmed) {
+            *duration = Some(d);
+        }
+        if let Some(mut info) = parse_progress_with_duration(trimmed, *duration) {
+            parsed.set(parsed.get() + 1);
+            info.raw = format!("[{}] {}", label, info.raw);
+            if let Some(app) = app {
+                use tauri::Emitter;
+                if app.emit("progress", info).is_ok() {
+                    emitted.set(emitted.get() + 1);
+                }
+            }
+        }
+    };
+
     loop {
-        line_buf.clear();
-        match reader.read_line(&mut line_buf).await {
+        match stderr.read(&mut buf).await {
             Ok(0) => break,
-            Ok(_) => {}
+            Ok(n) => {
+                pending.push_str(&String::from_utf8_lossy(&buf[..n]));
+                let mut start = 0usize;
+                let mut cuts: Vec<usize> = Vec::new();
+                for (i, ch) in pending.char_indices() {
+                    if ch == '\r' || ch == '\n' {
+                        cuts.push(i);
+                    }
+                }
+                for i in cuts {
+                    if i > start {
+                        let line = pending[start..i].to_string();
+                        emit_line(&line, &mut duration, &parsed_count, &emitted_count);
+                    }
+                    start = i + 1;
+                }
+                pending = pending[start..].to_string();
+            }
             Err(e) => {
                 running.unregister(pid).await;
                 return Err(format!("读取 FFmpeg 输出失败：{}", e));
             }
         }
-        if let Some(mut info) = parse_ffmpeg_progress(&line_buf) {
-            info.raw = format!("[{}] {}", label, info.raw.trim());
-            if let Some(app) = app {
-                use tauri::Emitter;
-                let _ = app.emit("progress", info);
-            }
+    }
+    if !pending.is_empty() {
+        let line = pending.clone();
+        emit_line(&line, &mut duration, &parsed_count, &emitted_count);
+    }
+    if let Some(path) = debug {
+        use std::io::Write;
+        if let Ok(mut lf) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(
+                lf,
+                "label={} parsed={} emitted={}",
+                label,
+                parsed_count.get(),
+                emitted_count.get()
+            );
         }
     }
 

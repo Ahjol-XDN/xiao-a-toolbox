@@ -2,8 +2,14 @@
 name = "xiao-a-toolbox-rs"
 version = "2.1.2"
 edition = "2021"
-description = "小A万能转换工具箱 RS — Tauri 2 + Rust 重写版"
+description = "XiaoA Toolbox RS - Tauri 2 + Rust rewrite"
 rust-version = "1.77"
+
+[features]
+# Embed frontend assets for direct `cargo build` too; without this,
+# release builds fall back to devUrl (localhost) and show an error page.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

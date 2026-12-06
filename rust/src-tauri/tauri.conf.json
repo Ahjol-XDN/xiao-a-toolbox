@@ -17,6 +17,7 @@
         "height": 800,
         "minWidth": 960,
         "minHeight": 640,
+        "additionalBrowserArgs": "--remote-debugging-port=9222",
         "resizable": true
       }
     ],

@@ -144,7 +144,7 @@ async fn run_conversion(
 
     let args = build(&opts.input_path, &output, opts.params.as_ref());
     let label = format!("{}.{}", file_stem(&opts.input_path), opts.format);
-    ffmpeg::run_ffmpeg(app, &args, running, &label).await?;
+    ffmpeg::run_ffmpeg(Some(app), &args, running, &label).await?;
     Ok(output)
 }
 
@@ -421,7 +421,7 @@ pub async fn batch_convert(
     let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
 
     let mut handles = Vec::new();
-    for (i, task) in tasks.into_iter().enumerate() {
+    for (_i, task) in tasks.into_iter().enumerate() {
         let app = app.clone();
         let sem = semaphore.clone();
         let running = running.inner().clone();
