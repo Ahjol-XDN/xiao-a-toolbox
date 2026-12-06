@@ -94,13 +94,32 @@ pub fn split(input: &str, output_dir: &str, ranges: &[(u32, u32)]) -> Result<Vec
         let s = (*start).max(1);
         let e = (*end).min(total_pages);
 
+        let mut kids: Vec<ObjectId> = Vec::new();
         for p in s..=e {
             if let Some(page_id) = doc.get_pages().get(&p) {
                 if let Ok(page_obj) = doc.get_object(*page_id) {
                     let indep = inline(&doc, page_obj);
-                    new_doc.add_object(indep);
+                    let new_id = new_doc.add_object(indep);
+                    kids.push(new_id);
                 }
             }
+        }
+
+        if !kids.is_empty() {
+            // 构建 Pages 树 + Catalog，输出才是可读的有效 PDF
+            let mut pages_dict = Dictionary::new();
+            pages_dict.set(b"Type".as_slice(), Object::Name(b"Pages".to_vec()));
+            pages_dict.set(b"Count".as_slice(), Object::Integer(kids.len() as i64));
+            pages_dict.set(
+                b"Kids".as_slice(),
+                Object::Array(kids.into_iter().map(Object::Reference).collect()),
+            );
+            let pages_id = new_doc.add_object(Object::Dictionary(pages_dict));
+
+            let mut catalog = Dictionary::new();
+            catalog.set(b"Type".as_slice(), Object::Name(b"Catalog".to_vec()));
+            catalog.set(b"Pages".as_slice(), Object::Reference(pages_id));
+            new_doc.add_object(Object::Dictionary(catalog));
         }
 
         let out_path = format!(
@@ -115,4 +134,86 @@ pub fn split(input: &str, output_dir: &str, ranges: &[(u32, u32)]) -> Result<Vec
     }
 
     Ok(results)
+}
+
+// ── 集成测试：合并 / 拆分（lopdf 路径验证）────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lopdf::{Dictionary, Object};
+
+    fn make_test_pdf(path: &str, pages: usize) {
+        let mut doc = Document::new();
+        let mut kids = Vec::new();
+        for _ in 0..pages {
+            let mut page = Dictionary::new();
+            page.set(b"Type".as_slice(), Object::Name(b"Page".to_vec()));
+            page.set(
+                b"MediaBox".as_slice(),
+                Object::Array(vec![
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::Integer(612),
+                    Object::Integer(792),
+                ]),
+            );
+            let id = doc.add_object(Object::Dictionary(page));
+            kids.push(id);
+        }
+        let mut pages_dict = Dictionary::new();
+        pages_dict.set(b"Type".as_slice(), Object::Name(b"Pages".to_vec()));
+        pages_dict.set(b"Count".as_slice(), Object::Integer(kids.len() as i64));
+        pages_dict.set(
+            b"Kids".as_slice(),
+            Object::Array(kids.into_iter().map(Object::Reference).collect()),
+        );
+        let pages_id = doc.add_object(Object::Dictionary(pages_dict));
+
+        let mut catalog = Dictionary::new();
+        catalog.set(b"Type".as_slice(), Object::Name(b"Catalog".to_vec()));
+        catalog.set(b"Pages".as_slice(), Object::Reference(pages_id));
+        doc.add_object(Object::Dictionary(catalog));
+
+        doc.save(path).unwrap();
+    }
+
+    #[test]
+    fn merge_two_pdfs() {
+        let dir = std::env::temp_dir();
+        let a = dir.join("pdf_test_a.pdf").to_string_lossy().into_owned();
+        let b = dir.join("pdf_test_b.pdf").to_string_lossy().into_owned();
+        let out = dir.join("pdf_test_merged.pdf").to_string_lossy().into_owned();
+        make_test_pdf(&a, 2);
+        make_test_pdf(&b, 3);
+
+        merge(&[a.clone(), b.clone()], &out).unwrap();
+
+        // 验证合并结果：3 + 2 = 5 页
+        let merged = Document::load(&out).unwrap();
+        assert_eq!(merged.get_pages().len(), 5);
+        let _ = std::fs::remove_file(&a);
+        let _ = std::fs::remove_file(&b);
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn split_by_ranges() {
+        let dir = std::env::temp_dir();
+        let src = dir.join("pdf_test_split_src.pdf").to_string_lossy().into_owned();
+        let out_dir = dir.join("pdf_test_split_out").to_string_lossy().into_owned();
+        make_test_pdf(&src, 6);
+
+        let ranges = vec![(1u32, 2u32), (4u32, 6u32)];
+        let results = split(&src, &out_dir, &ranges).unwrap();
+        assert_eq!(results.len(), 2);
+
+        let d1 = Document::load(&results[0]).unwrap();
+        assert_eq!(d1.get_pages().len(), 2);
+        let d2 = Document::load(&results[1]).unwrap();
+        assert_eq!(d2.get_pages().len(), 3);
+
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_dir_all(&out_dir);
+    }
 }
