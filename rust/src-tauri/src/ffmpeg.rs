@@ -232,9 +232,9 @@ pub fn build_video_args(input: &str, output: &str, params: Option<&Params>) -> V
             args.push("-c:v".into());
             args.push(c);
         }
-        if let Some(b) = num_value(p, "bitrate") {
+        if let Some(b) = value_string(p, "bitrate") {
             args.push("-b:v".into());
-            args.push(b.to_string());
+            args.push(b);
         }
         if let Some(r) = str_value(p, "resolution") {
             args.push("-vf".into());
@@ -257,13 +257,13 @@ pub fn build_video_args(input: &str, output: &str, params: Option<&Params>) -> V
 pub fn build_audio_args(input: &str, output: &str, params: Option<&Params>) -> Vec<String> {
     let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
     if let Some(p) = params {
-        if let Some(b) = num_value(p, "bitrate") {
+        if let Some(b) = value_string(p, "bitrate") {
             args.push("-b:a".into());
-            args.push(b.to_string());
+            args.push(b);
         }
-        if let Some(sr) = num_value(p, "sample_rate") {
+        if let Some(sr) = value_string(p, "sample_rate") {
             args.push("-ar".into());
-            args.push(sr.to_string());
+            args.push(sr);
         }
         if let Some(ch) = num_value(p, "channels") {
             args.push("-ac".into());
@@ -294,13 +294,13 @@ pub fn build_gif_args(input: &str, output: &str, fps: f64, resolution: &str) -> 
 pub fn build_extract_audio_args(input: &str, output: &str, params: Option<&Params>) -> Vec<String> {
     let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into(), "-vn".into()];
     if let Some(p) = params {
-        if let Some(b) = num_value(p, "bitrate") {
+        if let Some(b) = value_string(p, "bitrate") {
             args.push("-b:a".into());
-            args.push(b.to_string());
+            args.push(b);
         }
-        if let Some(sr) = num_value(p, "sample_rate") {
+        if let Some(sr) = value_string(p, "sample_rate") {
             args.push("-ar".into());
-            args.push(sr.to_string());
+            args.push(sr);
         }
     }
     args.push(output.into());
@@ -311,11 +311,11 @@ pub fn build_extract_audio_args(input: &str, output: &str, params: Option<&Param
 pub fn build_extract_frame_args(
     input: &str,
     output: &str,
-    time_secs: Option<f64>,
+    time_val: Option<&str>,
     resolution: Option<&str>,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
-    match time_secs {
+    match time_val {
         Some(t) => args.push(format!("ss={}", t)),
         None => args.push("ss=00:00:01".into()),
     }
@@ -345,9 +345,9 @@ pub fn build_compress_args(input: &str, output: &str, params: Option<&Params>) -
             args.push("-vf".into());
             args.push(format!("scale={}", r));
         }
-        if let Some(b) = num_value(p, "bitrate") {
+        if let Some(b) = value_string(p, "bitrate") {
             args.push("-b:v".into());
-            args.push(b.to_string());
+            args.push(b);
         }
     }
     args.push("-preset".into());
@@ -360,8 +360,8 @@ pub fn build_compress_args(input: &str, output: &str, params: Option<&Params>) -
 pub fn build_trim_video_args(
     input: &str,
     output: &str,
-    start: Option<f64>,
-    end: Option<f64>,
+    start: Option<&str>,
+    end: Option<&str>,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
     if let Some(s) = start {
@@ -380,8 +380,8 @@ pub fn build_trim_video_args(
 pub fn build_trim_audio_args(
     input: &str,
     output: &str,
-    start: Option<f64>,
-    end: Option<f64>,
+    start: Option<&str>,
+    end: Option<&str>,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
     if let Some(s) = start {
@@ -449,6 +449,22 @@ pub fn run_ffprobe(path: &str) -> Result<Value, String> {
 }
 // ── 取值辅助（params 是 string|number 混合 Record）─────────
 
+/// 原样透传字符串/数字型参数（ffmpeg 接受 "2M" / "128k" 这类写法）
+fn value_string(p: &Params, key: &str) -> Option<String> {
+    let v = match key {
+        "bitrate" => p.bitrate.as_ref(),
+        "codec" => p.codec.as_ref(),
+        "resolution" => p.resolution.as_ref(),
+        "sample_rate" => p.sample_rate.as_ref(),
+        _ => return None,
+    }?;
+    match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
 fn str_value(p: &Params, key: &str) -> Option<String> {
     match key {
         "codec" => p
@@ -475,12 +491,17 @@ fn num_value(p: &Params, key: &str) -> Option<f64> {
     }
 }
 
-/// 通用数值参数提取（start/end/time 等时间类参数）
-pub fn time_value(p: &Params, key: &str) -> Option<f64> {
-    match key {
-        "start" => p.start.as_ref().and_then(|v| v.as_f64()),
-        "end" => p.end.as_ref().and_then(|v| v.as_f64()),
-        "time" => p.time.as_ref().and_then(|v| v.as_f64()),
+/// 时间参数透传（支持 "00:00:10" 与 10.5 两种写法）
+pub fn time_string(p: &Params, key: &str) -> Option<String> {
+    let v = match key {
+        "start" => p.start.as_ref(),
+        "end" => p.end.as_ref(),
+        "time" => p.time.as_ref(),
+        _ => return None,
+    }?;
+    match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
         _ => None,
     }
 }

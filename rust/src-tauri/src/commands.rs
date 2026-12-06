@@ -207,11 +207,11 @@ pub async fn ffmpeg_extract_frame(
 ) -> Result<String, String> {
     let output = opts.output_path.clone();
     ffmpeg::ensure_output_writable(&output)?;
-    let time_secs = opts
+    let time_val = opts
         .params
         .as_ref()
-        .and_then(|p| p.get_num("time"))
-        .or_else(|| opts.params.as_ref().and_then(|p| p.get_num("start")));
+        .and_then(|p| ffmpeg::time_string(p, "time"))
+        .or_else(|| opts.params.as_ref().and_then(|p| ffmpeg::time_string(p, "start")));
     let resolution = opts
         .params
         .as_ref()
@@ -219,7 +219,7 @@ pub async fn ffmpeg_extract_frame(
     let args = ffmpeg::build_extract_frame_args(
         &opts.input_path,
         &output,
-        time_secs,
+        time_val.as_deref(),
         resolution.as_deref(),
     );
     let label = format!("{} → 截图", file_stem(&opts.input_path));
@@ -244,9 +244,14 @@ pub async fn ffmpeg_trim_video(
 ) -> Result<String, String> {
     let output = opts.output_path.clone();
     ffmpeg::ensure_output_writable(&output)?;
-    let start = opts.params.as_ref().and_then(|p| p.get_num("start"));
-    let end = opts.params.as_ref().and_then(|p| p.get_num("end"));
-    let args = ffmpeg::build_trim_video_args(&opts.input_path, &output, start, end);
+    let start = opts.params.as_ref().and_then(|p| ffmpeg::time_string(p, "start"));
+    let end = opts.params.as_ref().and_then(|p| ffmpeg::time_string(p, "end"));
+    let args = ffmpeg::build_trim_video_args(
+        &opts.input_path,
+        &output,
+        start.as_deref(),
+        end.as_deref(),
+    );
     let label = format!("{} → 裁剪", file_stem(&opts.input_path));
     ffmpeg::run_ffmpeg(&app, &args, &running, &label).await?;
     Ok(output)
@@ -260,9 +265,14 @@ pub async fn ffmpeg_trim_audio(
 ) -> Result<String, String> {
     let output = opts.output_path.clone();
     ffmpeg::ensure_output_writable(&output)?;
-    let start = opts.params.as_ref().and_then(|p| p.get_num("start"));
-    let end = opts.params.as_ref().and_then(|p| p.get_num("end"));
-    let args = ffmpeg::build_trim_audio_args(&opts.input_path, &output, start, end);
+    let start = opts.params.as_ref().and_then(|p| ffmpeg::time_string(p, "start"));
+    let end = opts.params.as_ref().and_then(|p| ffmpeg::time_string(p, "end"));
+    let args = ffmpeg::build_trim_audio_args(
+        &opts.input_path,
+        &output,
+        start.as_deref(),
+        end.as_deref(),
+    );
     let label = format!("{} → 裁剪", file_stem(&opts.input_path));
     ffmpeg::run_ffmpeg(&app, &args, &running, &label).await?;
     Ok(output)
